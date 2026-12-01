@@ -1,0 +1,121 @@
+name: Publish to PyPI
+
+# MVP_ROADMAP.md BLOCKER #4.
+# Triggered by tags v* (e.g. v1.0.0, v1.0.0rc1). For pre-release tags (-rc, -a,
+# -b), publishes to TestPyPI only. For final tags, publishes to PyPI.
+#
+# Distribution name: `singlet` (pyproject.toml [project].name), the same as the import name. Releases 0.1-0.5 of
+# the PyPI project are an unrelated 2017 package; this one starts at 1.2.0. Artifacts are singlet-<version>.tar.gz and
+# singlet-<version>-<tags>.whl; the steps below match them by extension and platform tag only, never by name.
+#
+# Authentication: PyPI "Trusted Publishing" (OIDC) -- no long-lived token.
+# A project owner adds the publisher at https://pypi.org/manage/project/singlet/settings/publishing/
+#   owner Singlet-Bio, repository singlet, workflow publish-pypi.yml, environment pypi
+# (and the same on test.pypi.org with environment testpypi). The `pypi` and `testpypi` environments live in the GitHub
+# repo settings (Settings -> Environments); protect `pypi` with a required reviewer for a manual gate before releases.
+#
+# Wheels: built by wheels.yml via workflow_call so they are artifacts of THIS
+# run (Linux x86_64/aarch64 manylinux_2_28, macOS x86_64/arm64, Windows AMD64, cp39-cp313).
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Publish target"
+        required: true
+        default: "testpypi"
+        type: choice
+        options: [testpypi, pypi]
+
+jobs:
+  build-sdist:
+    name: Build sdist
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install build deps
+        run: python -m pip install --upgrade pip build twine
+      - name: Build sdist
+        run: python -m build --sdist
+      - name: Check sdist
+        run: twine check dist/*.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+          retention-days: 7
+
+  build-wheels:
+    name: Build wheels
+    uses: ./.github/workflows/wheels.yml
+
+  target:
+    name: Pick publish target
+    runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.pick.outputs.name }}
+    steps:
+      - id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_TARGET: ${{ inputs.target }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            echo "name=$INPUT_TARGET" >> "$GITHUB_OUTPUT"
+          elif echo "$REF_NAME" | grep -Eq '(rc|a|b|alpha|beta|dev)[0-9]*$'; then
+            # PEP 440 pre-release tag (v1.0.0rc1, v1.0.0b2, ...) -> TestPyPI only
+            echo "name=testpypi" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=pypi" >> "$GITHUB_OUTPUT"
+          fi
+          cat "$GITHUB_OUTPUT"
+
+  publish:
+    name: Publish sdist + wheels
+    needs: [target, build-sdist, build-wheels]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    environment:
+      name: ${{ needs.target.outputs.name }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist-artifacts
+      - name: Collate dist/
+        run: |
+          mkdir -p dist
+          find dist-artifacts -type f \( -name "*.tar.gz" -o -name "*.whl" \) -exec cp {} dist/ \;
+          ls -la dist/
+      - name: Verify the release contains wheels for every platform
+        run: |
+          set -e
+          ls dist/*.tar.gz
+          for pat in manylinux_2_28_x86_64 manylinux_2_28_aarch64 macosx_.*_x86_64 macosx_.*_arm64 win_amd64; do
+            ls dist/ | grep -Eq "$pat" || { echo "::error::no wheel matching $pat"; exit 1; }
+          done
+          pip install --quiet twine && twine check dist/*
+      - name: Publish to TestPyPI
+        if: needs.target.outputs.name == 'testpypi'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          packages-dir: dist/
+          skip-existing: true
+      - name: Publish to PyPI
+        if: needs.target.outputs.name == 'pypi'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+          skip-existing: false

@@ -1,0 +1,162 @@
+[build-system]
+requires = ["setuptools>=64", "pybind11>=2.11"]
+build-backend = "setuptools.build_meta"
+
+[project]
+# `pip install singlet`, then `import singlet`. Releases 0.1-0.5 of the PyPI "singlet" project are an unrelated 2017
+# package (github.com/iosonofabio/singlet); this package takes the name over from 1.1.0.
+name = "singlet"
+version = "1.4.10"
+description = "Open single-cell RNA-seq atlas: find, load, and analyze single-cell data at scale"
+readme = "python/README.md"
+license = {text = "MIT"}
+requires-python = ">=3.9"
+authors = [
+    {name = "Zach DeBruine", email = "debruinz@gvsu.edu"},
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: C++",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+]
+keywords = ["single-cell", "RNA-seq", "bioinformatics", "sparse-matrix", "pytorch", "anndata", "GPU"]
+
+dependencies = [
+    "numpy>=1.21",
+    "scipy>=1.7",
+    "pandas>=1.3",
+    "anndata>=0.8",
+    "requests>=2.25",
+    "tqdm>=4.60",
+    "scikit-learn>=1.0",
+    "zstandard>=0.20",
+    # No upper bound. (An earlier `<21` pin existed only because pyarrow 21+
+    # ships manylinux_2_28 wheels rather than manylinux2014 ones, which broke
+    # the wheel *test* container; wheels.yml now builds on manylinux_2_28, so
+    # users are no longer held back from current pyarrow releases.)
+    "pyarrow>=10.0",
+]
+
+[project.optional-dependencies]
+torch = ["torch>=2.0"]
+gpu = ["cupy-cuda12x>=13.0"]
+zarr = ["zarr>=2.12"]
+tiledb = ["tiledbsoma>=1.4"]
+# The local MCP server is written against the 1.x SDK (mcp.server.Server).
+mcp = ["mcp>=2.3.0,<3"]
+# The .s1 migration computes called_ed (python/singlet/s1/cellcall.py), whose Monte Carlo loop is compiled with numba.
+migrate = ["numba>=0.57"]
+# Optional algorithm packages some analysis functions use when present
+# (plotting, scanpy interop, GLM-based tests, Leiden on igraph).
+analysis = [
+    "matplotlib>=3.5",
+    "scanpy>=1.9",
+    "statsmodels>=0.13",
+    "igraph>=0.10",
+    "leidenalg>=0.9",
+]
+all = ["singlet[torch,gpu,zarr,tiledb,mcp,analysis]"]
+# Everything the Python test suite imports.
+test = [
+    "pytest>=7.0",
+    "pytest-cov",
+    "coverage>=7.0",
+    "hypothesis>=6.0",
+    "singlet[analysis]",
+]
+dev = [
+    "singlet[test]",
+    "ruff",
+    "pyright",
+    "pybind11>=2.11",
+]
+
+[project.urls]
+Homepage = "https://singlet.bio"
+Documentation = "https://singlet.bio/docs"
+Repository = "https://github.com/Singlet-Bio/singlet"
+Issues = "https://github.com/Singlet-Bio/singlet/issues"
+Changelog = "https://github.com/Singlet-Bio/singlet/blob/main/CHANGELOG.md"
+
+[project.scripts]
+# Local MCP server (offline catalog snapshot + live search). Distinct from the
+# hosted endpoint at https://singlet.bio/mcp.
+singlet-mcp = "singlet.mcp.__main__:main"
+# Deprecated alias for singlet-mcp: "singlet" is also the C++ pipeline binary's
+# name. Still works (prints a notice on stderr); pipeline/_binary.py skips it.
+singlet = "singlet.mcp.__main__:deprecated_main"
+singlet-process = "singlet.pipeline.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["python"]
+include = ["singlet*"]
+
+[tool.setuptools.package-data]
+singlet = ["celllabels/data/*.gz", "celllabels/data/*.json", "data/*.parquet", "data/whitelists/*.txt", "data/whitelists/*.tsv", "data/whitelists/*.tsv.gz", "data/whitelists/ATTRIBUTION.md", "py.typed", "features/data/*.json", "features/data/*.parquet", "features/data/*.npz", "s1/packs/*.pack", "s1/packs/index.json", "s1/recipes_data/*.zst"]
+
+# The four large 10x whitelists (about 106 MB of 113 MB) are not shipped: singlet.whitelists
+# downloads them from the public Teichlab CDN on first use. The small ones, and 737K-april-2014
+# (not on the CDN), stay bundled.
+[tool.setuptools.exclude-package-data]
+singlet = ["data/whitelists/3M-february-2018.txt", "data/whitelists/737K-august-2016.txt", "data/whitelists/737K-cratac-v1.txt", "data/whitelists/gex_737K-arc-v1.txt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/python"]
+addopts = "-v --tb=short"
+markers = [
+    "smoke: lightweight smoke tests for new features",
+    "gpu: requires CUDA GPU and CuPy",
+    "live: reads data.singlet.bio (runs only with SINGLET_LIVE_TESTS=1)",
+]
+filterwarnings = [
+    "ignore:Sparse CSR tensor support is in beta:UserWarning",
+    "ignore::DeprecationWarning:pyiceberg",
+    "ignore::DeprecationWarning:pyparsing",
+    "ignore::DeprecationWarning:pydantic",
+]
+
+[tool.ruff]
+target-version = "py39"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B017"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"python/singlet/gpu/__init__.py" = ["F401"]
+"python/singlet/torch/__init__.py" = ["F401"]
+"python/singlet/gpu/enrichment/gsea.py" = ["F401"]
+"python/singlet/gpu/perturbation/*" = ["E741"]
+"python/singlet/gpu/spatial/*" = ["E741"]
+"tests/python/test_integration.py" = ["F401"]
+
+[tool.coverage.run]
+source = ["python/singlet"]
+omit = [
+    "python/singlet/gpu/*",
+    "python/singlet/mcp/*",
+    "python/singlet/torch/*",
+    # build-time generator of the shipped packs (run once per reference build, never at import)
+    "python/singlet/s1/packs_build.py",
+]
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+]
+show_missing = true
+skip_covered = true

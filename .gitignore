@@ -1,0 +1,59 @@
+# Build artifacts
+build/
+build-tests/
+build_*/
+*.o
+*.a
+*.so
+*.dylib
+
+# Python
+__pycache__/
+*.egg-info/
+dist/
+.venv/
+.hypothesis/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Data (too large for git)
+*.1pz
+*.bam
+*.fastq*
+*.h5ad
+
+# STAR build artifacts
+star/bin/
+star/pgo_profile/
+
+# Pipeline operational state. Anchored to the
+# repo root so this doesn't also match (and silently swallow new files under)
+# src/pipeline/, data/pipeline/, or python/singlet/pipeline/, which are all
+# real tracked source directories.
+/pipeline/
+src/star/htslib/htslib/
+.coverage
+
+build-test/
+*.bak-*
+
+# rendered notebooks: regenerate with notebooks/build_html.sh
+notebooks/html/
+
+# compiled output
+*.dll
+*.o
+*.so
+*.dylib
+
+# per-column cost arrays and crash dumps from the compression study (regenerable, not source)
+*.stackdump

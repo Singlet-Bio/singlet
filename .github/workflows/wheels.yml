@@ -1,0 +1,121 @@
+name: Build binary wheels (cibuildwheel)
+
+# MVP_ROADMAP.md BLOCKER #5.
+# Builds manylinux, macOS and Windows wheels (Linux x86_64/aarch64, macOS x86_64/arm64,
+# Windows AMD64).
+# Runs on push to main / relevant PRs as a smoke build (no publish), and is
+# *called* by publish-pypi.yml (workflow_call) on release tags so the wheel
+# artifacts land in the publishing run itself -- artifacts are per-run, so a
+# separately-triggered wheels run would not be visible to the publish job.
+#
+# Wheels include the compiled .1pz extension (`_pz.so`) with zstd linked in
+# statically. `auditwheel`/`delocate` is run by cibuildwheel automatically.
+
+on:
+  workflow_call:
+  push:
+    branches:
+      - main
+  pull_request:
+    paths:
+      - "pyproject.toml"
+      - "src/bindings/**"
+      - "include/singlet/pileup/pz_*.h"
+      - "setup.py"
+      - "MANIFEST.in"
+      - "scripts/build_zstd_windows.cmd"
+      - ".github/workflows/wheels.yml"
+  workflow_dispatch:
+
+jobs:
+  build_wheels:
+    name: ${{ matrix.os }} / ${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, arch: x86_64 }
+          - { os: ubuntu-24.04-arm, arch: aarch64 }
+          # GitHub retired the macos-13 (Intel) runner image; jobs requesting it
+          # sit in "Waiting for a runner" forever. macos-15-intel is the
+          # supported Intel label.
+          - { os: macos-15-intel, arch: x86_64 }
+          # macos-14 is being retired (brownouts from late October 2026, gone on 2 November 2026); the wheels still
+          # target macOS 11.0 (MACOSX_DEPLOYMENT_TARGET below), whatever the runner's version.
+          - { os: macos-15, arch: arm64 }
+          - { os: windows-latest, arch: AMD64 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Set up QEMU (Linux aarch64 fallback)
+        if: matrix.os == 'ubuntu-latest' && matrix.arch == 'aarch64'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - name: Build wheels
+        uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
+        env:
+          CIBW_ARCHS: ${{ matrix.arch }}
+          # Skip pypy + musllinux for MVP. CPython 3.9–3.13 on manylinux/macOS.
+          CIBW_BUILD: "cp39-* cp310-* cp311-* cp312-* cp313-*"
+          CIBW_SKIP: "pp* *-musllinux_*"
+          # manylinux_2_28 (glibc >= 2.28: RHEL/Alma 8+, Ubuntu 18.10+,
+          # Debian 10+), not manylinux2014. The CIBW_TEST_COMMAND step below
+          # pip-installs the repaired wheel *plus its runtime dependencies*
+          # inside the build container, and the scientific-Python stack has
+          # moved off manylinux2014: pyarrow 21+ and h5py 3.16+ (pulled in via
+          # anndata) publish manylinux_2_28 wheels only. Inside a manylinux2014
+          # container pip can't use those, so it falls back to their sdists and
+          # tries to compile Arrow / HDF5 from source, which fails. That was a
+          # test-container artifact, not something end users would hit -- but
+          # it also forced an artificial `pyarrow<21` pin on users. 2_28 fixes
+          # both.
+          CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
+          CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
+          # The `singlet._pz` extension links against zstd (`setup.py`:
+          # `libraries=["zstd"]`). Build a static libzstd.a from source (with
+          # -fPIC, since it gets linked into a shared extension module) rather
+          # than depending on whichever distro package/repo the container
+          # happens to have; the extension links it statically, so auditwheel
+          # has no libzstd.so to bundle.
+          CIBW_BEFORE_ALL_LINUX: >-
+            curl -fsSL https://github.com/facebook/zstd/releases/download/v1.5.6/zstd-1.5.6.tar.gz -o /tmp/zstd.tar.gz &&
+            tar -xzf /tmp/zstd.tar.gz -C /tmp &&
+            CFLAGS="-fPIC -O3" make -C /tmp/zstd-1.5.6/lib libzstd.a -j$(nproc)
+          CIBW_ENVIRONMENT_LINUX: >-
+            CPPFLAGS="-I/tmp/zstd-1.5.6/lib"
+            LDFLAGS="-L/tmp/zstd-1.5.6/lib"
+          # Don't `brew install zstd` here: Homebrew's prebuilt zstd bottle is
+          # compiled against a much newer macOS SDK than this workflow's
+          # MACOSX_DEPLOYMENT_TARGET (11.0) -- linking the extension against
+          # it dynamically makes delocate reject the wheel ("bundled dylib
+          # has a minimum macOS deployment target of 14.0, but the wheel
+          # targets 11.0"). Build a static libzstd.a from source instead,
+          # with the same deployment target as the extension, and link that
+          # in -- no dylib for delocate to bundle/reject, and no dependency
+          # on whatever OS version Homebrew's bottle happens to target.
+          CIBW_BEFORE_ALL_MACOS: >-
+            curl -fsSL https://github.com/facebook/zstd/releases/download/v1.5.6/zstd-1.5.6.tar.gz -o /tmp/zstd.tar.gz &&
+            tar -xzf /tmp/zstd.tar.gz -C /tmp &&
+            CFLAGS="-mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET}" make -C /tmp/zstd-1.5.6/lib libzstd.a -j$(sysctl -n hw.ncpu)
+          CIBW_ENVIRONMENT_MACOS: >-
+            CPPFLAGS="-I/tmp/zstd-1.5.6/lib"
+            LDFLAGS="-L/tmp/zstd-1.5.6/lib"
+          # Windows: build a static zstd with CMake/MSVC (scripts/build_zstd_windows.cmd)
+          # and point the compiler (CL) and linker (LINK) at it; setup.py links "zstd".
+          CIBW_BEFORE_ALL_WINDOWS: scripts\build_zstd_windows.cmd
+          CIBW_ENVIRONMENT_WINDOWS: >-
+            CL="/IC:/zstd/include"
+            LINK="/LIBPATH:C:/zstd/lib"
+          CIBW_TEST_REQUIRES: pytest
+          CIBW_TEST_COMMAND: 'python -c "import singlet, singlet._pz, singlet._pz2; print(singlet.__version__)"'
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheels-${{ matrix.os }}-${{ matrix.arch }}
+          path: ./wheelhouse/*.whl
+          retention-days: 7
