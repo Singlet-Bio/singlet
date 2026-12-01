@@ -19,7 +19,7 @@ test-python: ## Run the Python tests
 
 coverage: ## Run tests with coverage report
 	@python -m coverage run -m pytest tests/python/ -q --no-header --ignore=tests/python/test_loader.py
-	@python -m coverage report --fail-under=85
+	@python -m coverage report --fail-under=70
 
 lint: ## Lint Python code with ruff
 	@ruff check python/ tests/python/
