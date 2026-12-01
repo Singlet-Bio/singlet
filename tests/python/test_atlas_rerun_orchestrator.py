@@ -353,6 +353,11 @@ def test_strand_contradiction_exit_8_reruns_on_the_sorted_path():
     # still contradicting after the sorted-path retry: reported as such, not as a generic exit
     assert S.classify_failure(8, "...") == "strand_contradiction"
     assert S.classify_failure(137, "") == "oom"
+    # ordinary words that contain "oom" or "stall" are not failures of that kind
+    assert S.classify_failure(1, "[nonhost] Loading host Bloom filter: x") == "exit_1"
+    assert S.classify_failure(1, "samtools is not installed") == "exit_1"
+    assert S.classify_failure(1, "worker OOM killed") == "oom"
+    assert S.classify_failure(1, "stalled for 600 s") == "stall_or_timeout"
 
 
 def _compute(tmp_path, monkeypatch, staged, rcs, pooled=False):

@@ -382,9 +382,10 @@ def classify_failure(rc, text, maxrss_gb=None):
     t = text.lower()
     if rc == STRAND_CONTRADICTION:   # still contradicting after the sorted-path retry: needs a look, not a retry
         return "strand_contradiction"
-    if rc in (137, -9) or "out of memory" in t or "oom" in t or "std::bad_alloc" in t:
+    # Whole-word matches: "Bloom filter" and "room" are not oom, nor "installed" a stall.
+    if rc in (137, -9) or "out of memory" in t or re.search(r"\boom\b", t) or "std::bad_alloc" in t:
         return "oom"
-    if rc == 124 or "stall" in t:
+    if rc == 124 or re.search(r"\bstall(ed)?\b", t):
         return "stall_or_timeout"
     if "no space left" in t:
         return "disk_full"
