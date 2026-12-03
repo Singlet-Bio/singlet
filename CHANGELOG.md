@@ -2,6 +2,14 @@
 
 All notable changes to the singlet project.
 
+## [Unreleased]
+
+- **`singlet.atlas` is the public name of the atlas cell index client.** `from singlet import atlas` gives
+  `atlas.find_cells`, `atlas.count_cells`, `atlas.gather`, `atlas.Index` and the client's other public names: the same
+  objects as `singlet.s1.atlas`, which keeps working. Code that fetches the cells of a search no longer has to name the
+  storage format in an import. The three retired placeholders of the old `singlet.atlas` (`index`, `sample`, `search`)
+  keep their names and still raise `NotImplementedError`.
+
 ## [1.4.10] — Visium calls every measured spot
 
 **Visium called set.** A Visium sample's called spots no longer come from the count-based tissue estimate. That estimate

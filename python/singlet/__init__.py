@@ -64,9 +64,14 @@ Preprocessing:
     singlet.pca(adata)                          PCA dimensionality reduction
     singlet.harmony(adata, "gsm_id")            Batch correction across samples (Harmony)
 
+Cells across every study (the atlas cell index; ``from singlet import atlas``):
+    atlas.count_cells(cell_type="T cell", tissue="blood")    How many match
+    atlas.find_cells(cell_type="T cell", tissue="blood")     Which cells: a seeded sample
+    atlas.gather(cells)                                       Those cells → one AnnData
+
 Retired (raise NotImplementedError; their hosts were never in service):
     gene_programs / project / annotate, query / search / login, fetch without
-    base_url, singlet.atlas.*
+    base_url, singlet.atlas.index / sample / search
 """
 
 __version__ = "1.4.10"
@@ -508,3 +513,12 @@ __all__ = [
     # Cell cycle regression
     "cell_cycle_regression",
 ]
+
+
+def __getattr__(name: str):
+    """``singlet.atlas``, the atlas cell index client, is loaded when it is first asked for."""
+    if name == "atlas":
+        import importlib
+
+        return importlib.import_module("singlet.atlas")
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

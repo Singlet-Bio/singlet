@@ -98,7 +98,11 @@ These targeted hosts that were never brought into service and now raise
 | `gene_programs`, `project`, `annotate` | models.singlet.bio | `annotate_cell_types`, `predict_cell_type` |
 | `query`, `search`, `login` | api.singlet.bio/v1 | `find` + `load`; `set_api_key` |
 | `fetch()` without a mirror | data.singlet.bio/v1 | `load`, `download`, `open_bundle` (`fetch()` still works against a mirror given as `base_url=` or `$SINGLET_SAMPLE_MIRROR`) |
-| `singlet.atlas.*` | r2.singlet.bio | `catalog`, `info`, `find` |
+| `singlet.atlas.index`, `.sample`, `.search` | r2.singlet.bio | `catalog`, `info`, `find` |
+
+`singlet.atlas` itself is in service: it is the public name of the atlas cell index client
+(`from singlet import atlas`, then `atlas.count_cells`, `atlas.find_cells`, `atlas.gather`), the same objects as
+`singlet.s1.atlas`.
 
 ---
 
