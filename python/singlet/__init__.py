@@ -74,7 +74,7 @@ Retired (raise NotImplementedError; their hosts were never in service):
     base_url, singlet.atlas.index / sample / search
 """
 
-__version__ = "1.4.10"
+__version__ = "1.4.11"
 
 from singlet._aggregate import aggregate
 from singlet._ambient_rna_score import ambient_rna_score
