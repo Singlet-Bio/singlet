@@ -201,7 +201,7 @@ singlet_cells_slice <- function(where, max_cells = 10000L, include_low_qc = FALS
 #' @examples
 #' \donttest{
 #' if (curl::has_internet() && requireNamespace("SingleCellExperiment", quietly = TRUE)) {
-#'   sce <- singlet_gather(list(list(gsm = "GSM4736413", columns = c(115L, 175L, 260L))))
+#'   sce <- singlet_gather(list(list(gsm = "GSM4728858", columns = c(115L, 175L, 260L))))
 #' }
 #' }
 #' @rdname singlet_fetch_cells
