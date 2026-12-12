@@ -66,7 +66,7 @@ hits$unmapped              # how much of the atlas each sample-level filter cann
 sce <- singlet_fetch_cells(list(cell_type = "B cell", organism = "Homo sapiens", tissue = "blood"), max_cells = 2000)
 
 # Cells listed elsewhere (MCP get_cells_page / find_cells, Python atlas): (GSM, 0-based columns)
-sce <- singlet_gather(list(list(gsm = "GSM4736413", columns = c(115L, 175L, 260L))))
+sce <- singlet_gather(list(list(gsm = "GSM4728858", columns = c(115L, 175L, 260L))))
 
 singlet_cell_fields()      # every searchable field and its coverage
 ```
