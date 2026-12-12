@@ -2,6 +2,19 @@
 
 All notable changes to the singlet project.
 
+## [1.4.12] — `read_cells`, for the cells downloaded from singlet.bio
+
+**`singlet.read_cells`.** `adata = singlet.read_cells("singlet_cells_….zip")` opens what the search page at singlet.bio
+and the `export_cells` link hand out: one zip, the folder it unzips to, a folder of downloads, or a list of them. Parts of
+the same layer are stacked; layers (counts, spliced, unspliced) are joined on the cells they share; every gene of the
+layer is kept, all-zero genes included, so downloads compare and merge as they are; a download split into groups gets a
+`group` column. Layers from different searches (no shared cells) are refused with a message; cells only some layers have
+are left out with a warning. The R package has the same `singlet::read_cells()` (SingleCellExperiment, or Seurat with
+`as = "seurat"`).
+
+**PHATE on scikit-learn 1.10.** `singlet.phate` passes MDS the distance keyword the installed scikit-learn takes
+(`metric` from 1.10, `dissimilarity` before).
+
 ## [1.4.11] — `singlet.atlas`, the public name of the atlas cell index client
 
 **`singlet.atlas`.** `from singlet import atlas` gives `atlas.find_cells`, `atlas.count_cells`, `atlas.gather`,
