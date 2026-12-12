@@ -25,21 +25,37 @@ def _zip(path, name, cells, counts, modality="counts", groups=None):
     buf.write(f"{len(GENES)} {len(cells)} {len(nz)}\n")
     for g, c, v in nz:
         buf.write(f"{g + 1} {c + 1} {v}\n")
-    obs = "cell\tgsm\tgse\tcolumn\tcell_type\tn_umi\n" + "".join(f"{gsm}_{col}\t{gsm}\tGSE1\t{col}\tT cell\t{sum(counts[i])}\n" for i, (gsm, col) in enumerate(cells))
-    manifest = {"format": "singlet-cells-export", "format_version": 1, "modality": modality, "cells": len(cells)}
+    obs = "cell\tgsm\tgse\tcolumn\tcell_type\tn_umi\n" + "".join(
+        f"{gsm}_{col}\t{gsm}\tGSE1\t{col}\tT cell\t{sum(counts[i])}\n"
+        for i, (gsm, col) in enumerate(cells)
+    )
+    manifest = {
+        "format": "singlet-cells-export",
+        "format_version": 1,
+        "modality": modality,
+        "cells": len(cells),
+    }
     if groups:
         manifest["provenance"] = {"groups": groups}
     with zipfile.ZipFile(path, "w") as z:
         z.writestr(f"{name}/matrix.mtx.gz", gzip.compress(buf.getvalue().encode()))
-        z.writestr(f"{name}/features.tsv.gz", gzip.compress("".join(f"{i}\t{s}\tGene Expression\n" for i, s in GENES).encode()))
-        z.writestr(f"{name}/barcodes.tsv.gz", gzip.compress("".join(f"{g}_{c}\n" for g, c in cells).encode()))
+        z.writestr(
+            f"{name}/features.tsv.gz",
+            gzip.compress("".join(f"{i}\t{s}\tGene Expression\n" for i, s in GENES).encode()),
+        )
+        z.writestr(
+            f"{name}/barcodes.tsv.gz",
+            gzip.compress("".join(f"{g}_{c}\n" for g, c in cells).encode()),
+        )
         z.writestr(f"{name}/obs.tsv.gz", gzip.compress(obs.encode()))
         z.writestr(f"{name}/manifest.json", json.dumps(manifest))
     return path
 
 
 def test_one_file(tmp_path):
-    p = _zip(tmp_path / "a.zip", "singlet_cells_a", [("GSM1", 0), ("GSM1", 5)], [[1, 0, 2], [0, 3, 0]])
+    p = _zip(
+        tmp_path / "a.zip", "singlet_cells_a", [("GSM1", 0), ("GSM1", 5)], [[1, 0, 2], [0, 3, 0]]
+    )
     a = read_cells(p)
     assert a.shape == (2, 3)
     assert list(a.obs_names) == ["GSM1_0", "GSM1_5"]
@@ -62,7 +78,9 @@ def test_parts_stack_and_layers_join(tmp_path):
 
 def test_groups(tmp_path):
     groups = [{"name": "KO", "cells": {"GSM1": [0]}}, {"name": "WT", "cells": {"GSM2": [4]}}]
-    p = _zip(tmp_path / "g.zip", "g", [("GSM1", 0), ("GSM2", 4)], [[1, 0, 0], [0, 1, 0]], groups=groups)
+    p = _zip(
+        tmp_path / "g.zip", "g", [("GSM1", 0), ("GSM2", 4)], [[1, 0, 0], [0, 1, 0]], groups=groups
+    )
     a = read_cells(p)
     assert a.obs["group"].tolist() == ["KO", "WT"]
 

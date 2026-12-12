@@ -206,6 +206,7 @@ from singlet._qc_summary import qc_summary
 from singlet._query import query as query  # retired: raises NotImplementedError
 from singlet._query import search as search  # retired: raises NotImplementedError
 from singlet._rank_genes import rank_genes
+from singlet._read_cells import read_cells
 from singlet._recipes import recipe_seurat, recipe_zheng17
 from singlet._regress import regress_out
 from singlet._reprogramming_score import reprogramming_score
@@ -252,7 +253,6 @@ from singlet.pipeline import run as run_pipeline
 from singlet.s1.client import cells as cells  # per-sample objects, cell slicing
 from singlet.s1.client import open_study as open_study
 from singlet.s1.write import read_s1, write_s1
-from singlet._read_cells import read_cells
 
 __all__ = [
     # Browse

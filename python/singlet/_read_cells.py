@@ -43,7 +43,9 @@ def _members(path: Path) -> list[dict[str, bytes]]:
             if p.suffix == ".zip" or p.is_dir():
                 out.extend(_members(p))
         return out
-    raise FileNotFoundError(f"{path}: not a singlet.bio download (a .zip, or a folder with matrix.mtx.gz)")
+    raise FileNotFoundError(
+        f"{path}: not a singlet.bio download (a .zip, or a folder with matrix.mtx.gz)"
+    )
 
 
 def _one(m: dict[str, bytes]):
@@ -55,18 +57,31 @@ def _one(m: dict[str, bytes]):
 
     mat = scipy.io.mmread(io.BytesIO(gzip.decompress(m["matrix.mtx.gz"])))
     x = sp.csr_matrix(mat.T, dtype=np.float32)  # cells x genes
-    feats = pd.read_csv(io.BytesIO(m["features.tsv.gz"]), sep="\t", header=None, compression="gzip", dtype=str)
-    var = pd.DataFrame({"gene_symbol": feats[1].values if feats.shape[1] > 1 else feats[0].values}, index=pd.Index(feats[0].values, name="gene_id"))
+    feats = pd.read_csv(
+        io.BytesIO(m["features.tsv.gz"]), sep="\t", header=None, compression="gzip", dtype=str
+    )
+    var = pd.DataFrame(
+        {"gene_symbol": feats[1].values if feats.shape[1] > 1 else feats[0].values},
+        index=pd.Index(feats[0].values, name="gene_id"),
+    )
     if feats.shape[1] > 2:
         var["feature_type"] = feats[2].values
     if "obs.tsv.gz" in m:
-        obs = pd.read_csv(io.BytesIO(m["obs.tsv.gz"]), sep="\t", compression="gzip", dtype=str, keep_default_na=False)
+        obs = pd.read_csv(
+            io.BytesIO(m["obs.tsv.gz"]),
+            sep="\t",
+            compression="gzip",
+            dtype=str,
+            keep_default_na=False,
+        )
         obs = obs.set_index("cell" if "cell" in obs.columns else obs.columns[0])
         for c in ("n_umi", "n_counts", "column", "age_years"):
             if c in obs.columns:
                 obs[c] = pd.to_numeric(obs[c].replace("", np.nan), errors="coerce")
     else:
-        bc = pd.read_csv(io.BytesIO(m["barcodes.tsv.gz"]), sep="\t", header=None, compression="gzip", dtype=str)
+        bc = pd.read_csv(
+            io.BytesIO(m["barcodes.tsv.gz"]), sep="\t", header=None, compression="gzip", dtype=str
+        )
         obs = pd.DataFrame(index=bc[0].values)
     obs.index.name = None
     manifest = json.loads(m["manifest.json"]) if "manifest.json" in m else {}
@@ -77,9 +92,15 @@ def _one(m: dict[str, bytes]):
             for gsm, cols in (g.get("cells") or {}).items():
                 for c in cols:
                     where[(gsm, int(c))] = g.get("name")
-        obs["group"] = [where.get((g, int(c)) if c == c else None) for g, c in zip(obs["gsm"], obs["column"])]
+        obs["group"] = [
+            where.get((g, int(c)) if c == c else None) for g, c in zip(obs["gsm"], obs["column"])
+        ]
     a = ad.AnnData(X=x, obs=obs, var=var)
-    a.uns["singlet_download"] = {k: manifest.get(k) for k in ("format", "format_version", "index_version", "modality", "cells") if k in manifest}
+    a.uns["singlet_download"] = {
+        k: manifest.get(k)
+        for k in ("format", "format_version", "index_version", "modality", "cells")
+        if k in manifest
+    }
     return a, str(manifest.get("modality") or "counts")
 
 
@@ -123,7 +144,9 @@ def read_cells(paths: str | Path | Iterable[str | Path]) -> "anndata.AnnData":
             a = ad.concat(items, axis=0, join="outer", merge="first", fill_value=0)
             a.obs_names_make_unique()
         stacked[layer] = a
-    order = [k for k in ("counts", "spliced", "unspliced") if k in stacked] + [k for k in stacked if k not in ("counts", "spliced", "unspliced")]
+    order = [k for k in ("counts", "spliced", "unspliced") if k in stacked] + [
+        k for k in stacked if k not in ("counts", "spliced", "unspliced")
+    ]
     main = stacked[order[0]]
     if len(order) == 1:
         main.layers[order[0]] = main.X.copy()
@@ -136,7 +159,12 @@ def read_cells(paths: str | Path | Iterable[str | Path]) -> "anndata.AnnData":
     _check_join(cells, {k: stacked[k].n_obs for k in order})
     var = pd.concat([stacked[k].var for k in order])
     var = var[~var.index.duplicated()].reindex(genes)
-    out = ad.AnnData(X=_reindex_genes(main[cells], genes), obs=pd.DataFrame(main.obs.loc[cells]), var=var, uns=dict(main.uns))
+    out = ad.AnnData(
+        X=_reindex_genes(main[cells], genes),
+        obs=pd.DataFrame(main.obs.loc[cells]),
+        var=var,
+        uns=dict(main.uns),
+    )
     for k in order:
         out.layers[k] = _reindex_genes(stacked[k][cells], genes)
     return out
@@ -145,13 +173,19 @@ def read_cells(paths: str | Path | Iterable[str | Path]) -> "anndata.AnnData":
 def _check_join(cells, sizes):
     """Layers join on the cells they share: refuse layers from different searches, and say when cells are left out."""
     if len(cells) == 0:
-        raise ValueError(f"the layers {sorted(sizes)} share no cells: they come from different searches. Read each with read_cells() on its own, "
-                         "and concatenate same-layer downloads (they carry the same genes in the same order)")
+        raise ValueError(
+            f"the layers {sorted(sizes)} share no cells: they come from different searches. Read each with read_cells() on its own, "
+            "and concatenate same-layer downloads (they carry the same genes in the same order)"
+        )
     dropped = {k: n - len(cells) for k, n in sizes.items() if n > len(cells)}
     if dropped:
         import warnings
 
-        warnings.warn(f"kept the {len(cells):,} cells every layer has; left out " + ", ".join(f"{n:,} only in {k}" for k, n in dropped.items()), stacklevel=3)
+        warnings.warn(
+            f"kept the {len(cells):,} cells every layer has; left out "
+            + ", ".join(f"{n:,} only in {k}" for k, n in dropped.items()),
+            stacklevel=3,
+        )
 
 
 def _reindex_genes(a, genes):
@@ -164,4 +198,8 @@ def _reindex_genes(a, genes):
     pos = genes.get_indexer(a.var_names)
     x = sp.csr_matrix(a.X).tocoo()
     keep = pos[x.col] >= 0
-    return sp.csr_matrix((x.data[keep], (x.row[keep], pos[x.col[keep]])), shape=(a.n_obs, len(genes)), dtype=np.float32)
+    return sp.csr_matrix(
+        (x.data[keep], (x.row[keep], pos[x.col[keep]])),
+        shape=(a.n_obs, len(genes)),
+        dtype=np.float32,
+    )

@@ -130,9 +130,17 @@ def phate(
     # Each row of 'potential' is a cell's representation in potential space
 
     # Step 7: Metric MDS on potential distances
+    # scikit-learn 1.8 renamed `dissimilarity` to `metric` (the old boolean `metric` became `metric_mds`)
+    import inspect
+
+    euclid = (
+        {"metric": "euclidean"}
+        if "metric_mds" in inspect.signature(MDS).parameters
+        else {"dissimilarity": "euclidean"}
+    )
     mds = MDS(
         n_components=n_components,
-        dissimilarity="euclidean",
+        **euclid,
         random_state=random_state,
         normalized_stress="auto",
         max_iter=300,
