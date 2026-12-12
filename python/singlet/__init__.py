@@ -39,6 +39,7 @@ Load data:
 Format I/O:
     singlet.read_kraken2("gse_dir/")       Read kraken2 microbiome matrix
     singlet.read_matrix("file")            Auto-detect single-block count matrix
+    singlet.read_cells("cells.zip")        Cells downloaded from singlet.bio → AnnData (parts and layers joined)
 
 Pipeline (process raw reads → canonical sample):
     singlet.run_pipeline("SRR12345678", out_dir="results/")
@@ -251,6 +252,7 @@ from singlet.pipeline import run as run_pipeline
 from singlet.s1.client import cells as cells  # per-sample objects, cell slicing
 from singlet.s1.client import open_study as open_study
 from singlet.s1.write import read_s1, write_s1
+from singlet._read_cells import read_cells
 
 __all__ = [
     # Browse
@@ -284,6 +286,7 @@ __all__ = [
     "open_bundle",
     "write_s1",
     "read_s1",
+    "read_cells",
     # (gene_programs / project / annotate stay importable so old code gets a
     # clear NotImplementedError, but are no longer advertised.)
     # I/O
