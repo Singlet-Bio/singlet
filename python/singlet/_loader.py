@@ -186,9 +186,7 @@ def _warn_fallback(err: Exception, stacklevel: int = 3) -> None:
 
 
 def _no_s1_message(err: Exception) -> str:
-    return (
-        f"{err}. The study is not in the atlas: check the accession, or see https://singlet.bio/known-issues (legacy .singlet bundles are retired)."
-    )
+    return f"{err}. The study is not in the atlas: check the accession, or see https://singlet.bio/known-issues (legacy .singlet bundles are retired)."
 
 
 def download(
