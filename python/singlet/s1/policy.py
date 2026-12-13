@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Release policy applied while a legacy bundle is transcoded to .s1 objects (Research Alpha,, Research Alpha).
+"""Release policy applied while a legacy bundle is transcoded to .s1 objects (legacy bundles).
 
 A policy file is JSON::
 

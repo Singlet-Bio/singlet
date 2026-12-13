@@ -35,7 +35,7 @@
 #' \code{samples/<GSM>/} in priority order (bundle layouts changed across
 #' pipeline versions), and a one-line description.
 #'
-#' \strong{Research Alpha:} the published \code{.s1} sample objects carry gene counts, spliced and unspliced layers,
+#' \strong{Published objects:} the published \code{.s1} sample objects carry gene counts, spliced and unspliced layers,
 #' splicing, donor assignment, non-host, V(D)J usage, cell-cycle and QC tables. Per-cell mitochondrial DNA (heteroplasmy,
 #' variants, \code{mt/} members), doublet scores and per-donor germline layers (SNP depths, allele-specific counts) are
 #' withheld by the release policy and are never in a published object; their entries remain here for local pipeline outputs.
