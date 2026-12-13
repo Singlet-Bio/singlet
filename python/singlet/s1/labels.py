@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Per-cell columns of a .s1 sample as AnnData ``obs`` columns: the Research Alpha labels, the cell calls and the QC columns.
+"""Per-cell columns of a .s1 sample as AnnData ``obs`` columns: the cell labels, the cell calls and the QC columns.
 
 Every sample object's ``cells`` table carries, next to the counts summaries, the labels written by the transcode
 (singlet.s1.labels_step) and the cell calls. The stored names are short and

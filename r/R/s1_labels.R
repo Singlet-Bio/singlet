@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Per-cell columns of a .s1 sample as colData: the Research Alpha labels, the cell calls and the QC columns of the cells table
+# Per-cell columns of a .s1 sample as colData: the cell labels, the cell calls and the QC columns of the cells table
 # (the same names and rules as python/singlet/s1/labels.py; documented in ?singlet_labels).
 
 #' Per-cell labels of .s1 studies

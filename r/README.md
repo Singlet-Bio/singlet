@@ -51,7 +51,7 @@ sce <- singlet_load(hits[1:3])
 `load()`, `find()`, `find_load()` and `download()` are the same functions under shorter names. They mask `base::load()` and
 `utils::find()` once the package is attached, which is why the examples use the `singlet_` names.
 
-A study that is not in the atlas (an unknown accession, or one Research Alpha withholds) stops with a message pointing to
+A study that is not in the atlas (an unknown accession) stops with a message pointing to
 <https://singlet.bio/known-issues>.
 
 ## Search and fetch cells across the atlas
@@ -78,8 +78,8 @@ can match few cells.
 ## Other modalities
 
 `singlet_study_modalities("GSE144434")` (CITE-seq of human PBMC) lists what a study's samples carry beyond gene counts (spliced and unspliced layers,
-splice junctions and PSI, V(D)J usage), and `singlet_load(..., modalities = )` fetches them. Research Alpha withholds
-per-cell mitochondrial DNA, doublet scores and per-donor germline data from every published object.
+splice junctions and PSI, V(D)J usage), and `singlet_load(..., modalities = )` fetches them. Published objects carry no
+per-cell mitochondrial DNA, doublet scores or per-donor germline data.
 
 ## Configuration
 
@@ -104,14 +104,14 @@ dd <- read_singlet_dir("samples/GSM4120733")            # a sample directory -> 
 
 ## How to cite
 
-In a paper, cite the original study of every dataset you use (its paper and GEO accession; the Cite button on each study page at [singlet.bio](https://singlet.bio) gives both) and singlet.bio with its release and the date you downloaded the data. `citation("singlet")` prints the singlet.bio entry and
+In a paper, cite the original study of every dataset you use (its paper and GEO accession; the Cite button on each study page at [singlet.bio](https://singlet.bio) gives both) and singlet.bio with the date you accessed it. `citation("singlet")` prints the singlet.bio entry and
 this package's entry with the installed version:
 
 ```r
 citation("singlet")
 ```
 
-> DeBruine Z. singlet.bio: an open atlas of public single-cell RNA-seq studies reprocessed from raw reads. Singlet Research Alpha (October 2026). https://singlet.bio (accessed YYYY-MM-DD).
+> DeBruine Z. singlet.bio: an open atlas of public single-cell RNA-seq studies reprocessed from raw reads. https://singlet.bio (accessed YYYY-MM-DD).
 
 More formats: [singlet.bio/about#cite](https://singlet.bio/about#cite).
 

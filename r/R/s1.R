@@ -37,8 +37,7 @@
 }
 
 .s1_no_study_message <- function(msg) {
-    paste0(msg, ". The study is not in the atlas: check the accession, or see https://singlet.bio/known-issues for studies ",
-           "Research Alpha withholds (legacy .singlet bundles are retired).")
+    paste0(msg, ". The study is not in the atlas: check the accession, or see https://singlet.bio/known-issues (legacy .singlet bundles are retired).")
 }
 
 
@@ -122,7 +121,7 @@
         return(list(status = 304L, body = raw(0), etag = etag, total = NA_real_))
     }
     if (status == 404L) .s1_stop(sprintf("%s: HTTP 404", url), "singlet_s1_not_found")
-    # 410: a retired object (a legacy .singlet bundle, or a study Research Alpha withholds)
+    # 410: a retired object (a legacy .singlet bundle)
     if (status == 410L) .s1_stop(.s1_no_study_message(sprintf("%s: HTTP 410 (gone)", url)), "singlet_s1_not_found")
     if (status == 403L) {
         .s1_stop(sprintf("%s: HTTP 403 (the data host rejects this client; check SINGLET_DATA_BASE)", url))

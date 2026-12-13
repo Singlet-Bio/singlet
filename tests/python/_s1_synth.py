@@ -132,7 +132,7 @@ class Synth:
         """``extras`` adds feature-level members: ``sj_counts.1pz`` (inline junction names; GSM9000001 and GSM9000003 have
         overlapping, different junction sets) and ``vdj_gene_usage.1pz`` (GSM9000001 only). ``junction_table`` stores the junction rows
         as ids into a shared junction table (the 30 junctions both samples have; each sample's others go to ``sj_counts.1pz.local``).
-        ``labels`` adds the Research Alpha per-cell columns to GSM9000001's cells table (:meth:`label_columns`: cell type path and
+        ``labels`` adds the per-cell columns to GSM9000001's cells table (:meth:`label_columns`: cell type path and
         per-level confidences, sex, ancestry, ``called_ed``, ``qc_doublet_score``, categorical ``don_donor_id`` / ``cyc_phase``
         with their labels in recipe members of the manifest); GSM9000003 stays without them. ``ambient`` adds
         ``ambient_corrected_counts.1pz`` (exon-pack gene rows) to GSM9000001."""

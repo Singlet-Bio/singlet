@@ -14,7 +14,7 @@ so a batch mixes studies instead of being one sample. Samples are read ``prefetc
 range requests are sent together, at most ``io_threads`` in flight for the dataset (``"auto"``: 8 over HTTP, 1 from a local
 directory).
 
-The labels in each batch are the Research Alpha per-cell labels (Cell Ontology path, chromosomal sex, genetic ancestry):
+The labels in each batch are the per-cell labels (Cell Ontology path, chromosomal sex, genetic ancestry):
 predictions of the Singlet labeller, whose own per-study accuracy is documented in :mod:`singlet.s1.labels`. They are atlas
 metadata, not author annotations.
 

@@ -92,7 +92,7 @@ cm <- singlet_cells("GSE286650", cell_type == "cardiac muscle cell" & sex_chrom 
 - `sex_chrom`: chromosomal sex, 98.1% agreement with GEO sample metadata. `ancestry_hancestro`: continental HANCESTRO
   category, human donors with coverage tables only.
 - `called` is the default cell call and `called_ed` the EmptyDrops call.
-- Research Alpha withholds per-cell mitochondrial DNA and doublet columns from every published object.
+- Published objects carry no per-cell mitochondrial DNA or doublet columns.
 - The curated GEO fields are `geo_tissue`, `geo_cell_type`, `geo_disease`, `geo_sex` and `geo_age`.
 
 ## Combine several studies

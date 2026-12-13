@@ -30,6 +30,5 @@ references:
       - family-names: DeBruine
         given-names: Zachary
         affiliation: "Grand Valley State University"
-    version: "Singlet Research Alpha (October 2026)"
     url: "https://singlet.bio"
     license: CC0-1.0

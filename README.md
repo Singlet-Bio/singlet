@@ -172,9 +172,9 @@ make lint
 
 ## How to cite
 
-In a paper, cite the original study of every dataset you use (its paper and GEO accession; the Cite button on each study page at [singlet.bio](https://singlet.bio) gives both) and singlet.bio with its release and the date you downloaded the data:
+In a paper, cite the original study of every dataset you use (its paper and GEO accession; the Cite button on each study page at [singlet.bio](https://singlet.bio) gives both) and singlet.bio with the date you accessed it:
 
-> DeBruine Z. singlet.bio: an open atlas of public single-cell RNA-seq studies reprocessed from raw reads. Singlet Research Alpha (October 2026). https://singlet.bio (accessed YYYY-MM-DD).
+> DeBruine Z. singlet.bio: an open atlas of public single-cell RNA-seq studies reprocessed from raw reads. https://singlet.bio (accessed YYYY-MM-DD).
 
 ```bibtex
 @misc{debruine2026singletbio,
@@ -183,7 +183,7 @@ In a paper, cite the original study of every dataset you use (its paper and GEO 
   year         = {2026},
   howpublished = {\url{https://singlet.bio}},
   url          = {https://singlet.bio},
-  note         = {Singlet Research Alpha (October 2026). Accessed YYYY-MM-DD}
+  note         = {Accessed YYYY-MM-DD}
 }
 ```
 
