@@ -322,7 +322,15 @@ def test_read_back_all_three(study, env):
     np.testing.assert_array_equal(ad.obs["array_row"].to_numpy(), exp_row)
     np.testing.assert_array_equal(ad.obs["array_col"].to_numpy(), exp_col)
     np.testing.assert_array_equal(ad.obs["in_tissue"].to_numpy(), order % 3 != 0)
-    assert ad.uns["spatial"][G1] == {"schema": "singlet-spatial-summary/1", "tissue_spots": 27}
+    np.testing.assert_array_equal(ad.obsm["spatial_grid"], sp)  # no author link: the grid
+    assert set(ad.obs["in_tissue_source"]) == {"singlet"} and set(ad.obs["library_id"]) == {G1}
+    u = ad.uns["spatial"][G1]
+    assert u["images"] == {} and u["scalefactors"] == {}
+    assert u["metadata"]["positions"] == "grid"
+    assert u["metadata"]["singlet_summary"] == {
+        "schema": "singlet-spatial-summary/1",
+        "tissue_spots": 27,
+    }
     assert ad.uns["singlet_s1"]["modalities"] == ["atac", "gene_activity", "spatial"]
 
 

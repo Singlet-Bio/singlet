@@ -2,6 +2,25 @@
 
 All notable changes to the singlet project.
 
+## [Unreleased] — Visium samples in the Squidpy / Scanpy layout
+
+**Spatial author files.** `singlet.load("GSE…")` on a Visium study returns the `spatial` modality by default (for samples
+that carry `spatial_positions.tsv`; other samples are unaffected) in the layout Squidpy and `sc.pl.spatial` read.
+`obsm["spatial"]` holds full-resolution pixel coordinates `(x, y)` from the authors' Space Ranger positions file when GEO has
+one (NaN for spots it lacks), otherwise the slide grid `(array_col, array_row)`; `obsm["spatial_grid"]` always holds the grid.
+`obs` gains `library_id` (the GSM) and `in_tissue_source` (`"authors"` or `"singlet"` per spot); `in_tissue` is the authors'
+flag where matched and singlet's count-based call elsewhere. `uns["spatial"][gsm]` has `images` (`hires` and `lowres`, float32
+in [0, 1] for PNG, decoded with Pillow, or imageio or matplotlib when Pillow is missing), `scalefactors`, and `metadata`
+(`positions`, `in_tissue_source`, `source_urls`, `note`). The files are stored on the data host and verified by sha256.
+`spatial_images=("lowres", "hires")` chooses which images to download; `()` loads none. The new
+`singlet.s1.spatial_files` module holds the matching and fetching code.
+
+**Changed.** The `spatial_summary.json` content that used to be `uns["spatial"][gsm]` is now
+`uns["spatial"][gsm]["metadata"]["singlet_summary"]`.
+
+**Fixed.** Visium samples whose `spatial_positions.tsv` lists every slide spot (4,992 rows) while the cells table holds fewer
+spots (for example GSM7998254) failed to load the `spatial` modality. Rows are now matched to the cells table by barcode.
+
 ## [1.4.12] — `read_cells`, for the cells downloaded from singlet.bio
 
 **`singlet.read_cells`.** `adata = singlet.read_cells("singlet_cells_….zip")` opens what the search page at singlet.bio
