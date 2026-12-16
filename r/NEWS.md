@@ -1,6 +1,9 @@
 # singlet (R) — NEWS
 
-## singlet 1.4.13
+## singlet 1.4.14
+
+This release carries loader and catalog features only. The native engine is the same as 1.4.12 and does not include
+the read-1 encoder fix, which is held for a separate 1.4.13 release.
 
 Visium samples load as a `SpatialExperiment` with the authors' slide images. `load(x, as = "spe")` adds `in_tissue`, `in_tissue_source`, `array_row`, `array_col` and `library_id` to `colData`. Where GEO has the authors' Space Ranger positions, `spatialCoords` are full-resolution pixels, `in_tissue` is the authors' flag and `imgData` holds the lowres image (`spatial_images = c("lowres", "hires")` adds hires) with its scale factor. Samples without them keep the array grid, singlet's tissue call and no images. `metadata(spe)$spatial[[GSM]]` records scale factors, source URLs and a note. With `as = "seurat"` each such library also becomes an image (`VisiumV2`, `VisiumV1` before SeuratObject 5.1). The link is `sample$spatial` in the manifest or `s1/sp/<GSE>.json`; linked files are verified by sha256 and cached. `SpatialExperiment` and `png` are suggested packages. The default `as = "sce"` is unchanged.
 
