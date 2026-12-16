@@ -154,7 +154,10 @@ MODALITIES: Dict[str, ModalitySpec] = {
             "spatial",
             (SPATIAL_POS,),
             "obsm",
-            'obsm["spatial"] = (array_col, array_row), obs in_tissue / array_row / array_col, uns["spatial"][gsm] = summary',
+            'Squidpy/Scanpy layout: obsm["spatial"] = full-resolution pixels (x, y) from the authors\' Space Ranger positions where '
+            'GEO has them, else (array_col, array_row); obsm["spatial_grid"] = (array_col, array_row); obs library_id / in_tissue / '
+            'in_tissue_source / array_row / array_col; uns["spatial"][gsm] = images (hires, lowres), scalefactors, metadata (incl. '
+            'singlet_summary). On by default for samples that have spatial_positions.tsv',
             optional=(SPATIAL_SUM,),
         ),
     )
@@ -605,6 +608,7 @@ def clear_memory_cache() -> None:
     """Forget in-process manifests and transports (kept-alive connections, request counters); not the disk cache."""
     with _STUDY_LOCK:
         _STUDY_CACHE.clear()
+    _spatial_files().clear_index_cache()
     with _TRANSPORT_LOCK:
         old = list(_TRANSPORTS.values())
         _TRANSPORTS.clear()
@@ -612,6 +616,12 @@ def clear_memory_cache() -> None:
         close = getattr(t, "close", None)
         if close is not None:
             close()
+
+
+def _spatial_files():
+    from singlet.s1 import spatial_files
+
+    return spatial_files
 
 
 def _manifest_paths(gse: str) -> Tuple[Path, Path]:
@@ -1359,36 +1369,42 @@ def _parse_positions(
     gsm: str, blob: bytes, barcodes, n_rows: int, sel: np.ndarray
 ) -> Dict[str, np.ndarray]:
     """``spatial_positions.tsv`` -> columns restricted to ``sel``: ``array_row``, ``array_col`` (float, NaN where missing),
-    ``in_tissue`` (bool). The file has one row per cells-table column in column order; that is checked against the barcodes."""
+    ``in_tissue`` (bool). Rows are matched to the cells table by barcode: objects written with one row per cells-table column
+    match one to one, older ones list every slide spot (more rows than cells); a cell without a row gets NaN and
+    ``in_tissue`` False. Without a barcode column the rows must be the cells-table columns in order."""
     lines = blob.decode("utf-8").rstrip("\n").split("\n")
     head = lines[0].rstrip("\r").split("\t")
     rows = [ln.rstrip("\r").split("\t") for ln in lines[1:]]
-    if len(rows) != n_rows:
-        raise S1Error(f"{gsm}: {SPATIAL_POS} has {len(rows)} rows, the cells table has {n_rows}")
     for need in ("array_row", "array_col", "in_tissue"):
         if need not in head:
             raise S1Error(f"{gsm}: {SPATIAL_POS} has no {need!r} column (has {head})")
+    take: Optional[np.ndarray] = None  # row index per cells-table column (-1: none)
     if barcodes is not None and "barcode" in head:
         bi = head.index("barcode")
-        got = [r[bi] for r in rows]
-        want = [str(b) for b in barcodes]
-        if got != want:
-            raise S1Error(f"{gsm}: {SPATIAL_POS} rows are not in the cells-table column order")
+        where = {r[bi]: k for k, r in enumerate(rows)}
+        take = np.array([where.get(str(b), -1) for b in barcodes], dtype=np.int64)
+    elif len(rows) != n_rows:
+        raise S1Error(f"{gsm}: {SPATIAL_POS} has {len(rows)} rows, the cells table has {n_rows}")
 
     def col(name: str) -> List[str]:
         j = head.index(name)
         return [r[j] if j < len(r) else "NA" for r in rows]
 
     def num(name: str) -> np.ndarray:
-        return np.array(
-            [float(v) if v not in ("", "NA", "nan", "NaN") else np.nan for v in col(name)],
+        v = np.array(
+            [float(x) if x not in ("", "NA", "nan", "NaN") else np.nan for x in col(name)],
             dtype=np.float64,
-        )[sel]
+        )
+        if take is not None:
+            v = np.where(take >= 0, v[np.maximum(take, 0)] if len(v) else np.nan, np.nan)
+        return v[sel]
 
     tissue = np.array(
         [v.strip().lower() in ("1", "true", "t", "yes") for v in col("in_tissue")], dtype=bool
-    )[sel]
-    return {"array_row": num("array_row"), "array_col": num("array_col"), "in_tissue": tissue}
+    )
+    if take is not None:
+        tissue = (take >= 0) & (tissue[np.maximum(take, 0)] if len(tissue) else False)
+    return {"array_row": num("array_row"), "array_col": num("array_col"), "in_tissue": tissue[sel]}
 
 
 def _member_gene_map(
@@ -1672,6 +1688,8 @@ def _build_anndata(
     *,
     explicit: bool,
     verbose: bool = False,
+    study: Optional["Study"] = None,
+    spatial_images: Sequence[str] = ("lowres", "hires"),
 ):
     """One AnnData from the per-sample reads: ``counts`` -> X, ``spliced`` / ``unspliced`` -> layers, the feature-level
     modalities -> obsm (cells x features CSR; feature names in ``uns["obsm_features"][name]``). Without ``counts`` X is None;
@@ -1726,7 +1744,7 @@ def _build_anndata(
             print(f"  [singlet.s1] {lname} layer unavailable for some samples; skipped")
     names_out: Dict[str, np.ndarray] = {}
     if "spatial" in mods:
-        _attach_spatial(adata, ok, perms, explicit)
+        _attach_spatial(adata, ok, perms, explicit, study, spatial_images)
     for k in mods:
         spec = MODALITIES[k]
         if spec.slot != "obsm" or k == "spatial":
@@ -1747,34 +1765,95 @@ def _build_anndata(
     return adata
 
 
-def _attach_spatial(adata, ok: List[_SampleData], perms, explicit: bool) -> None:
-    """``spatial`` modality: obsm["spatial"] = (array_col, array_row) (x, y; NaN for samples without positions), obs columns
-    in_tissue / array_row / array_col, uns["spatial"][gsm] = the parsed spatial_summary.json."""
+def _attach_spatial(
+    adata,
+    ok: List[_SampleData],
+    perms,
+    explicit: bool,
+    study: Optional["Study"] = None,
+    spatial_images: Sequence[str] = ("lowres", "hires"),
+) -> None:
+    """``spatial`` modality, in the Squidpy / Scanpy layout (docs/format-s1.md section 14.2).
+
+    ``obsm["spatial"]`` is (x, y) in full-resolution pixels from the authors' Space Ranger positions when the sample's spatial link
+    has them (NaN for spots they lack), else (array_col, array_row); ``obsm["spatial_grid"]`` is always (array_col, array_row).
+    ``obs``: ``library_id`` (the GSM), ``in_tissue`` (the authors' flag where matched, else singlet's call), ``in_tissue_source``,
+    ``array_row``, ``array_col``. ``uns["spatial"][gsm]`` = ``{"images", "scalefactors", "metadata"}``; the sample's
+    ``spatial_summary.json`` is ``metadata["singlet_summary"]``. The link is ``sample["spatial"]`` of the manifest, else the study
+    index ``s1/sp/<GSE>.json``."""
     missing = [r.gsm for r in ok if r.spatial is None]
-    if missing:
+    if missing and explicit:
         warnings.warn(
             f"spatial: {missing} have no {SPATIAL_POS}; their rows of obsm['spatial'] are NaN",
             UserWarning,
             stacklevel=4,
         )
+    SP = _spatial_files()
+    transport = study.transport if study is not None else None
+    cache_dir = cache_root() / "sp"
+    index = None
+    if transport is not None and any(
+        r.spatial is not None and not isinstance(study.samples[r.gsm].raw.get("spatial"), dict)
+        for r in ok
+    ):
+        index = SP.study_index(transport, study.gse, cache_dir)
+    images = tuple(spatial_images or ())
 
-    def cat(key: str, dtype, fill) -> np.ndarray:
+    def one(r: _SampleData):
+        if r.spatial is None:
+            return None
+        grid = np.column_stack([r.spatial["array_col"], r.spatial["array_row"]])
+        link = SP.link_for(study.samples[r.gsm].raw, index, r.gsm) if study is not None else None
+        return SP.sample_layout(
+            r.gsm,
+            link,
+            np.asarray(r.cols["barcode"], dtype=object),
+            grid,
+            r.spatial["in_tissue"],
+            r.spatial_summary,
+            transport,
+            cache_dir,
+            images,
+        )
+
+    todo = [r for r in ok if r.spatial is not None]
+    if len(todo) > 1 and transport is not None and not transport.is_local():
+        with ThreadPoolExecutor(min(4, len(todo)), thread_name_prefix="singlet-spatial") as ex:
+            laid = dict(zip([r.gsm for r in todo], ex.map(one, todo)))
+    else:
+        laid = {r.gsm: one(r) for r in todo}
+
+    def cat(get, dtype, fill, width=None) -> np.ndarray:
         blocks = []
         for r, perm in zip(ok, perms):
             n = len(r.sel)
-            v = r.spatial[key] if r.spatial is not None else np.full(n, fill, dtype=dtype)
+            lo = laid.get(r.gsm)
+            if lo is None:
+                shape = (n,) if width is None else (n, width)
+                v = np.full(shape, fill, dtype=dtype)
+            else:
+                v = get(r, lo)
             blocks.append(v[perm] if perm is not None else v)
-        return np.concatenate(blocks) if blocks else np.zeros(0, dtype=dtype)
+        if blocks:
+            return np.concatenate(blocks)
+        return np.zeros((0,) if width is None else (0, width), dtype=dtype)
 
-    row = cat("array_row", np.float64, np.nan)
-    col = cat("array_col", np.float64, np.nan)
-    adata.obs["in_tissue"] = cat("in_tissue", bool, False)
+    row = cat(lambda r, lo: r.spatial["array_row"], np.float64, np.nan)
+    col = cat(lambda r, lo: r.spatial["array_col"], np.float64, np.nan)
+    lib = [np.full(len(r.sel), r.gsm, dtype=object) for r in ok]
+    lib = [v[p] if p is not None else v for v, p in zip(lib, perms)]
+    adata.obs["library_id"] = np.concatenate(lib) if lib else np.zeros(0, dtype=object)
+    adata.obs["in_tissue"] = cat(lambda r, lo: lo["in_tissue"], bool, False)
+    adata.obs["in_tissue_source"] = cat(lambda r, lo: lo["in_tissue_source"], object, "").astype(
+        object
+    )
     adata.obs["array_row"] = row.astype(np.int64) if not np.isnan(row).any() else row
     adata.obs["array_col"] = col.astype(np.int64) if not np.isnan(col).any() else col
-    adata.obsm["spatial"] = np.column_stack([col, row]).astype(np.float64)
-    summ = {r.gsm: r.spatial_summary for r in ok if r.spatial_summary is not None}
-    if summ:
-        adata.uns["spatial"] = summ
+    adata.obsm["spatial_grid"] = np.column_stack([col, row]).astype(np.float64)
+    adata.obsm["spatial"] = cat(lambda r, lo: lo["xy"], np.float64, np.nan, 2).astype(np.float64)
+    uns = {g: lo["uns"] for g, lo in laid.items()}
+    if uns:
+        adata.uns["spatial"] = uns
 
 
 def modality_anndata(adata, name: str):
@@ -1812,17 +1891,25 @@ def _study_to_anndata(
     cell_type_min_score: float = L.CELL_TYPE_MIN_SCORE,
     include_unvalidated: bool = False,
     sample_facts: bool = True,
+    spatial_images: Sequence[str] = ("lowres", "hires"),
 ) -> "anndata.AnnData":
     """AnnData of the called cells; ``obs`` carries the per-cell labels, cell calls and QC columns of the cells table
     (:mod:`singlet.s1.labels`: ``cell_type`` at level <= ``cell_type_level`` with path score >= ``cell_type_min_score``;
     ``qc_doublet_score`` only with ``include_unvalidated``), then the GEO sample metadata, then the structured sample facts of
     :mod:`singlet.s1.sample_facts` (``tissue_type``, ``cell_line``, ``tumor_sample_type``, ``disease``, ``donor_status``, ...; read
     from the study API, so only for a study read over HTTP and not with ``sample_facts=False`` or ``$SINGLET_OFFLINE``). ``layers``
-    holds ``spliced`` and ``unspliced``; anndata 0.13 and newer also list ``X`` itself under the key ``None``."""
+    holds ``spliced`` and ``unspliced``; anndata 0.13 and newer also list ``X`` itself under the key ``None``.
+
+    Samples with ``spatial_positions.tsv`` (Visium) also return the ``spatial`` modality when ``modalities`` is not given, in
+    the Squidpy / Scanpy layout (see :data:`MODALITIES`). ``spatial_images`` names the tissue images to download and put in
+    ``uns["spatial"][gsm]["images"]`` (``"lowres"``, ``"hires"``; an empty tuple loads none)."""
     mods = normalize_modalities(modalities, layers=layers)
     gsms = _select_samples(study, samples, obs_filter)
     if not gsms:
         raise KeyError(f"no sample of {study.gse} matches the request")
+    if modalities is None and "spatial" not in mods:  # Visium samples return their spatial layout without being asked
+        if any(_member_has_data(study.samples[g], SPATIAL_POS) for g in gsms):
+            mods = tuple(k for k in MODALITIES if k in set(mods) | {"spatial"})
     if (
         modalities is not None
     ):  # the default degrades as before (no intron matrix: no unspliced layer)
@@ -1919,6 +2006,8 @@ def _study_to_anndata(
         var_names,
         explicit=modalities is not None,
         verbose=verbose,
+        study=study,
+        spatial_images=spatial_images,
     )
     _attach_uns(adata, study, [r.gsm for r in ok], skipped)
     adata.uns["singlet_s1"]["modalities"] = list(mods)
