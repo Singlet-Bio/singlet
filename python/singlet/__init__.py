@@ -69,6 +69,7 @@ Cells across every study (the atlas cell index; ``from singlet import atlas``):
     atlas.count_cells(cell_type="T cell", tissue="blood")    How many match
     atlas.find_cells(cell_type="T cell", tissue="blood")     Which cells: a seeded sample
     atlas.gather(cells)                                       Those cells → one AnnData
+    atlas.contrast({"disease": "COVID-19"})                   Two groups, within or between studies
 
 Retired (raise NotImplementedError; their hosts were never in service):
     gene_programs / project / annotate, query / search / login, fetch without

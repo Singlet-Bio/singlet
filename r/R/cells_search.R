@@ -122,6 +122,102 @@ singlet_cell_fields <- function() {
 
 `%||%` <- function(a, b) if (is.null(a)) b else a
 
+#' Two groups of samples from any two filters, within or between studies
+#'
+#' The R counterpart of the MCP tool \code{build_contrast} and of \code{singlet.atlas.contrast()} in Python: both groups
+#' are filters of the same fields as \code{\link{singlet_search_cells}} (see \code{\link{singlet_cell_fields}}), such as
+#' \code{sample_source}, \code{tissue_general}, \code{perturbation_agent}, \code{design_level} or \code{contrast_group}.
+#'
+#' With \code{b} left out the control is suggested from \code{a}: the reference side of a curated contrast, the reference
+#' level of a curated design factor, the vehicle, untreated or non-targeting controls of a perturbation, healthy donors for
+#' a disease, or adjacent normal tissue for a tumor.
+#'
+#' @param a The first group's filter: a named list of field = value(s), a filter tree, or JSON text.
+#' @param b The second group's filter, or \code{NULL} for the suggested control.
+#' @param scope \code{"any"}, \code{"within"} (only studies that hold both groups) or \code{"between"}.
+#' @param names Two names for the groups.
+#' @param include_low_qc Count samples below the QC bar too.
+#' @param limit Studies listed per table, up to 500.
+#' @return A list of class \code{singlet_contrast}: \code{design} (within, between, mixed or empty), \code{groups},
+#'   \code{within_studies} and \code{between_studies} (data frames of studies with each group's cells and samples),
+#'   \code{curated} (contrasts the studies make, with filters to pass back), \code{differences}, the suggested and
+#'   matched controls, and the raw \code{answer}.
+#' @examples
+#' \donttest{
+#' if (curl::has_internet()) {
+#'   ct <- singlet_contrast(list(disease = "COVID-19"), list(donor_status = "healthy"))
+#'   ct$within_studies
+#' }
+#' }
+#' @seealso \code{\link{singlet_search_cells}}
+#' @export
+singlet_contrast <- function(a, b = NULL, scope = c("any", "within", "between"), names = NULL,
+                             include_low_qc = FALSE, limit = 50L) {
+    scope <- match.arg(scope)
+    if (is.null(a)) stop("give `a`", call. = FALSE)
+    x <- .singlet_api_json("cells/contrast", list(
+        a = .singlet_where_json(a), b = .singlet_where_json(b), scope = scope,
+        names = if (length(names) == 2L) paste(names, collapse = ",") else NULL,
+        include_low_qc = if (isTRUE(include_low_qc)) "true" else NULL, limit = as.integer(limit)
+    ), what = "contrast")
+    studies <- function(part) {
+        rows <- x[[part]]$rows %||% list()
+        data.frame(
+            gse_id = vapply(rows, function(r) r$gse_id, ""),
+            a_cells = vapply(rows, function(r) as.numeric(r$a$cells), 0),
+            a_samples = vapply(rows, function(r) as.numeric(r$a$samples), 0),
+            b_cells = vapply(rows, function(r) as.numeric(r$b$cells), 0),
+            b_samples = vapply(rows, function(r) as.numeric(r$b$samples), 0),
+            stringsAsFactors = FALSE
+        )
+    }
+    cur <- x$curated %||% list()
+    curated <- data.frame(
+        contrast_id = vapply(cur, function(r) r$contrast_id, ""),
+        gse_id = vapply(cur, function(r) r$gse_id, ""),
+        label = vapply(cur, function(r) r$label, ""),
+        test_cells = vapply(cur, function(r) as.numeric(r$test$cells), 0),
+        reference_cells = vapply(cur, function(r) as.numeric(r$reference$cells), 0),
+        stringsAsFactors = FALSE
+    )
+    curated$where_a <- lapply(cur, function(r) r$where$a)
+    curated$where_b <- lapply(cur, function(r) r$where$b)
+    dif <- x$differences %||% list()
+    share <- function(parts) paste(vapply(parts, function(p) sprintf("%s %d%%", p$label, round(100 * p$share)), ""), collapse = ", ")
+    out <- list(
+        design = x$design,
+        groups = .rows_to_df(x$groups, c("name", "cells", "samples", "studies")),
+        within_studies = studies("within_study"),
+        between_studies = studies("between_study"),
+        curated = curated,
+        differences = data.frame(
+            field = vapply(dif, function(d) d$field, ""),
+            distance = vapply(dif, function(d) as.numeric(d$distance), 0),
+            a = vapply(dif, function(d) share(d$a), ""),
+            b = vapply(dif, function(d) share(d$b), ""),
+            stringsAsFactors = FALSE
+        ),
+        suggested_control = x$suggested_control,
+        matched_control = x$matched_control,
+        notes = unlist(x$notes),
+        answer = x
+    )
+    class(out) <- "singlet_contrast"
+    out
+}
+
+#' @method print singlet_contrast
+#' @export
+print.singlet_contrast <- function(x, ...) {
+    g <- x$groups
+    cat(sprintf("singlet contrast (%s)\n", x$design))
+    for (i in seq_len(nrow(g))) cat(sprintf("  %s: %s cells in %s studies\n", g$name[i], format(g$cells[i], big.mark = ","), format(g$studies[i], big.mark = ",")))
+    cat(sprintf("Studies that hold both groups: %d\n", nrow(x$within_studies)))
+    if (nrow(x$curated)) cat(sprintf("Curated contrasts: %d (see $curated)\n", nrow(x$curated)))
+    invisible(x)
+}
+
+
 #' Fetch the cells a search matches
 #'
 #' Pages through \code{/api/cells/slice} (which cells of which samples match \code{where}) and loads just those cells from
