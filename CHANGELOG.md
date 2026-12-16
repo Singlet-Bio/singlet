@@ -21,6 +21,15 @@ in [0, 1] for PNG, decoded with Pillow, or imageio or matplotlib when Pillow is 
 **Fixed.** Visium samples whose `spatial_positions.tsv` lists every slide spot (4,992 rows) while the cells table holds fewer
 spots (for example GSM7998254) failed to load the `spatial` modality. Rows are now matched to the cells table by barcode.
 
+**`singlet.atlas.contrast`.** `atlas.contrast({"disease": "COVID-19"}, {"donor_status": "healthy"})` asks singlet.bio
+how two groups of samples meet: the studies that hold both, the studies that hold only one, the curated contrasts of
+those studies, a control matched on organ, sample source and assay, and the fields on which the groups still differ.
+Leave the second group out and the control is suggested (the reference side of a curated contrast, vehicle or
+non-targeting controls of a perturbation, healthy donors for a disease). `atlas.fields()` lists every field with its
+ontology and coverage, and `atlas.search_cells(where)` counts cells by any of them, including the new `sample_source`,
+`tissue_general`, `suspension_type`, `perturbation_type`, `perturbation_agent`, `design_level` and `contrast_group`.
+The R package has the same `singlet_contrast()`, and the MCP server the same `build_contrast` tool.
+
 ## [1.4.12] — `read_cells`, for the cells downloaded from singlet.bio
 
 **`singlet.read_cells`.** `adata = singlet.read_cells("singlet_cells_….zip")` opens what the search page at singlet.bio

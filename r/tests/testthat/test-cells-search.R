@@ -96,3 +96,40 @@ test_that("the cell search hits the live API", {
     f <- singlet_cell_fields()
     expect_true(all(c("cell_type", "sex", "ancestry", "tissue", "disease") %in% f$name))
 })
+
+test_that("singlet_contrast sends both filters and reads the tables", {
+    seen <- list()
+    ans <- list(
+        groups = list(list(name = "COVID-19", where = list(field = "disease", any = list("COVID-19")), cells = 220, samples = 2, studies = 2),
+                      list(name = "Healthy", where = list(field = "donor_status", any = list("healthy")), cells = 80, samples = 1, studies = 1)),
+        design = "mixed",
+        within_study = list(studies = 1, rows = list(list(gse_id = "GSE1", a = list(cells = 100, samples = 1), b = list(cells = 80, samples = 1)))),
+        between_study = list(rows = list(list(gse_id = "GSE2", a = list(cells = 120, samples = 1), b = list(cells = 0, samples = 0)))),
+        curated = list(list(contrast_id = "GSE3/C1", gse_id = "GSE3", label = "dexamethasone vs DMSO",
+                            test = list(cells = 50, samples = 1), reference = list(cells = 40, samples = 1),
+                            where = list(a = list(field = "contrast_group", any = list("GSE3/C1:test")),
+                                         b = list(field = "contrast_group", any = list("GSE3/C1:reference"))))),
+        differences = list(list(field = "assay", distance = 0.55, a = list(list(label = "10x 3' v3", share = 0.45)), b = list(list(label = "10x 3' v3", share = 1)))),
+        notes = list()
+    )
+    local_mocked_bindings(.singlet_api_json = function(path, params = list(), what = "") {
+        seen[[length(seen) + 1L]] <<- list(path = path, params = params)
+        ans
+    })
+    ct <- singlet_contrast(list(disease = "COVID-19"), list(donor_status = "healthy"), scope = "within", names = c("COVID-19", "Healthy"))
+    expect_s3_class(ct, "singlet_contrast")
+    expect_equal(seen[[1]]$path, "cells/contrast")
+    expect_equal(jsonlite::fromJSON(seen[[1]]$params$a), list(disease = "COVID-19"))
+    expect_equal(jsonlite::fromJSON(seen[[1]]$params$b), list(donor_status = "healthy"))
+    expect_equal(seen[[1]]$params$scope, "within")
+    expect_equal(seen[[1]]$params$names, "COVID-19,Healthy")
+    expect_equal(ct$design, "mixed")
+    expect_equal(ct$within_studies$gse_id, "GSE1")
+    expect_equal(ct$between_studies$gse_id, "GSE2")
+    expect_equal(ct$curated$where_b[[1]]$any[[1]], "GSE3/C1:reference")
+    expect_equal(ct$differences$field, "assay")
+    expect_output(print(ct), "Studies that hold both groups: 1")
+    singlet_contrast(list(perturbation_agent = "dexamethasone"))
+    expect_null(seen[[2]]$params$b)
+    expect_error(singlet_contrast(list(disease = "x"), scope = "near"))
+})

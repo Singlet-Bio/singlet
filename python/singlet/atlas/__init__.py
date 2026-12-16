@@ -7,6 +7,8 @@ singlet.atlas — find, count and fetch cells across every study of the atlas.
     atlas.count_cells(cell_type="T cell", tissue="blood")              # how many
     cells = atlas.find_cells(cell_type="T cell", tissue="blood", n=5000)   # which cells: a DataFrame
     adata = atlas.gather(cells)                                        # those cells, as AnnData
+    atlas.fields()                                                     # every field and its coverage
+    atlas.contrast({"disease": "COVID-19"})                            # two groups, the control suggested
 
 ``gather`` also takes the ``cells`` list of a page of ``https://singlet.bio/api/cells/slice``, which is how the lines
 singlet.bio prints for a search fetch its cells.
@@ -26,6 +28,7 @@ from typing import Any
 from singlet.s1 import atlas as _client
 from singlet.s1.atlas import Index, IndexError_, OverBudget, count_cells, find_cells, gather
 
+from ._search import CellSearchError, Contrast, contrast, fields, search_cells
 from .client import index, sample, search
 
 __all__ = [
@@ -36,6 +39,12 @@ __all__ = [
     "Index",
     "IndexError_",
     "OverBudget",
+    # cell search and natural contrasts through the singlet.bio API
+    "fields",
+    "search_cells",
+    "contrast",
+    "Contrast",
+    "CellSearchError",
     # retired
     "index",
     "sample",
