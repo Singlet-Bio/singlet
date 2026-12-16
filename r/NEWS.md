@@ -1,8 +1,12 @@
 # singlet (R) — NEWS
 
-## Unreleased
+## singlet 1.4.13
 
 Visium samples load as a `SpatialExperiment` with the authors' slide images. `load(x, as = "spe")` adds `in_tissue`, `in_tissue_source`, `array_row`, `array_col` and `library_id` to `colData`. Where GEO has the authors' Space Ranger positions, `spatialCoords` are full-resolution pixels, `in_tissue` is the authors' flag and `imgData` holds the lowres image (`spatial_images = c("lowres", "hires")` adds hires) with its scale factor. Samples without them keep the array grid, singlet's tissue call and no images. `metadata(spe)$spatial[[GSM]]` records scale factors, source URLs and a note. With `as = "seurat"` each such library also becomes an image (`VisiumV2`, `VisiumV1` before SeuratObject 5.1). The link is `sample$spatial` in the manifest or `s1/sp/<GSE>.json`; linked files are verified by sha256 and cached. `SpatialExperiment` and `png` are suggested packages. The default `as = "sce"` is unchanged.
+
+`singlet_contrast()` builds two groups from any filters, within or between studies, with a suggested or matched
+control, the curated contrasts of the studies at hand and the fields on which the groups still differ. The version is
+aligned with the Python package.
 
 ## singlet 1.4.2
 
