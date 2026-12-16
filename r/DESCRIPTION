@@ -41,6 +41,8 @@ Suggests:
     S4Vectors,
     Seurat,
     SeuratObject,
+    SpatialExperiment,
+    png,
     digest,
     testthat (>= 3.1.7),
     withr,

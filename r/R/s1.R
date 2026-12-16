@@ -52,6 +52,7 @@
 .s1_mem$vocab <- list()
 .s1_mem$pack_index <- list()
 .s1_mem$pool <- NULL
+.s1_mem$sp_index <- list()
 .s1_mem$pool_n <- NULL
 
 # Requests and bytes issued by the .s1 client in this session (for tests and the network model).
@@ -1053,8 +1054,9 @@ singlet_study_modalities <- function(x, gsm = NULL) {
 
 .s1_read_study <- function(study, gsms = NULL, cell_order = "legacy", threads = 0L, io_threads = "auto", whole_max = 48 * 1024^2,
                            modalities = NULL, cell_type_level = 2L, cell_type_min_score = 0, include_unvalidated = FALSE,
-                           sample_facts = TRUE) {
+                           sample_facts = TRUE, spatial = FALSE, spatial_images = "lowres") {
     .require_sce("load()")
+    spatial_images <- .s1_sp_check_images(spatial_images)
     mods <- .s1_normalize_modalities(modalities)
     gene_axis <- any(mods %in% .s1_gene_modalities)
     axis <- if (gene_axis) .s1_axis(study) else list(gene_id = character(0), gene_name = character(0))
@@ -1109,9 +1111,16 @@ singlet_study_modalities <- function(x, gsm = NULL) {
                 call. = FALSE)
     }
     parts <- .s1_assemble(ok, mods, axis, n_genes, explicit = !is.null(modalities))
+    if (isTRUE(spatial)) {
+        sp <- .s1_sp_collect(study, ok, spatial_images, .s1_io_threads(io_threads, study$transport))
+        for (g in names(ok)) {
+            coldata_rows[[g]] <- c(coldata_rows[[g]], as.list(.s1_sp_coldata(sp[g])))
+        }
+    }
     coldata <- .sample_facts_factorize(.s1_label_rbind(unname(coldata_rows)))
     rownames(coldata) <- parts$cn
     sce <- .s1_make_sce(parts, coldata)
+    if (isTRUE(spatial)) S4Vectors::metadata(sce)$singlet_spatial_parts <- lapply(sp, function(s) s[c("meta", "images", "scale", "table", "barcodes")])
     S4Vectors::metadata(sce)$manifest <- list(
         schema_version = "2.0", gse_id = study$gse, gsm_ids = names(ok), reference_build = study$reference_build, n_gsms = length(ok),
         created_at = study$doc$created_at, format = "singlet-s1", rev = study$rev)

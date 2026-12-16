@@ -7,7 +7,7 @@
 \usage{
 load(
   x,
-  as = c("sce", "seurat"),
+  as = c("sce", "seurat", "spe"),
   cache_dir = NULL,
   legacy = NULL,
   modalities = NULL,
@@ -15,12 +15,13 @@ load(
   cell_type_min_score = 0,
   include_unvalidated = FALSE,
   sample_facts = TRUE,
-  io_threads = "auto"
+  io_threads = "auto",
+  spatial_images = "lowres"
 )
 
 singlet_load(
   x,
-  as = c("sce", "seurat"),
+  as = c("sce", "seurat", "spe"),
   cache_dir = NULL,
   legacy = NULL,
   modalities = NULL,
@@ -28,7 +29,8 @@ singlet_load(
   cell_type_min_score = 0,
   include_unvalidated = FALSE,
   sample_facts = TRUE,
-  io_threads = "auto"
+  io_threads = "auto",
+  spatial_images = "lowres"
 )
 }
 \arguments{
@@ -40,8 +42,10 @@ that sample's members are fetched. A local \code{.s1} file written by
 \code{\link{write_s1}} is read with \code{\link{read_s1}}.}
 
 \item{as}{Output class: \code{"sce"} (default) for a
-\code{SingleCellExperiment}, or \code{"seurat"} for a \code{Seurat}
-object.}
+\code{SingleCellExperiment}, \code{"seurat"} for a \code{Seurat}
+object, or \code{"spe"} for a \code{SpatialExperiment} (needs the
+\pkg{SpatialExperiment} package; see the Visium section). The Visium
+columns of \code{"sce"} are left out to keep that default unchanged.}
 
 \item{cache_dir}{Directory in which to cache downloaded bundles. Defaults
 to \code{tools::R_user_dir("singlet", "cache")} (override with the
@@ -90,6 +94,11 @@ local study or when the API cannot be reached the columns are absent. See \code{
 HTTP, 1 for a local one) or a whole number. 1 sends them one at a time. Once a study's manifest is read, every sample's
 members and matrix chunks can be fetched in any order, so on a high-latency link several in flight hide the round trips.
 This budget is separate from the decoder's CPU threads; the result does not depend on it.}
+
+\item{spatial_images}{Visium samples with the authors' slide images
+(\code{as = "spe"} or \code{"seurat"}): which images to attach,
+\code{"lowres"} (default), \code{"hires"} or both. Images are fetched
+once and cached.}
 }
 \value{
 A combined \code{SingleCellExperiment} (when \code{as = "sce"}) or
@@ -129,6 +138,23 @@ cache location).
 \code{singlet_load()} is the same function under a name that masks
 nothing.
 }
+\section{Visium samples}{
+
+With \code{as = "spe"} (a \code{SpatialExperiment}) or \code{as = "seurat"}, samples that hold a spot table
+(\code{spatial_positions.tsv}) get \code{colData} columns \code{in_tissue}, \code{in_tissue_source},
+\code{array_row}, \code{array_col} and \code{library_id} (the GSM accession). The authors' Space Ranger files are
+linked from the manifest (\code{sample$spatial}) or from the study index
+\code{https://data.singlet.bio/s1/sp/<GSE>.json}. When the authors' pixel positions exist
+(\code{in_tissue_source} \code{"authors"} where they cover a spot), \code{spatialCoords(spe)} are
+\code{pxl_col_in_fullres} and \code{pxl_row_in_fullres}, \code{in_tissue} is the authors' flag, and
+\code{imgData(spe)} holds the slide images with their \code{scaleFactor} (\code{tissue_lowres_scalef} or
+\code{tissue_hires_scalef}). Otherwise \code{spatialCoords} are \code{array_col} and \code{array_row}, \code{in_tissue} is
+singlet's count-based call and there are no images. \code{metadata(spe)$spatial[[GSM]]} lists the scale factors, source
+URLs, note, \code{positions} (\code{"authors"} or \code{"grid"}) and \code{in_tissue_source}. For Seurat, each library with
+author positions, a lowres image and scale factors becomes an image (\code{VisiumV2}, or \code{VisiumV1} before
+SeuratObject 5.1); other samples keep the grid in \code{meta.data} only.
+}
+
 \examples{
 \donttest{
 if (curl::has_internet() && requireNamespace("SingleCellExperiment", quietly = TRUE)) {
@@ -142,6 +168,10 @@ if (curl::has_internet() && requireNamespace("SingleCellExperiment", quietly = T
 # Whole studies, combined on their shared gene axis (larger downloads)
 sce <- singlet_load(c("GSE138867", "GSE146974"))
 obj <- singlet_load("GSE138867", as = "seurat")
+
+# A Visium sample with the authors' slide image
+spe <- singlet_load("GSM7998254", as = "spe")
+SpatialExperiment::imgData(spe)
 }
 
 }
