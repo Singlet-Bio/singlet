@@ -2,7 +2,10 @@
 
 All notable changes to the singlet project.
 
-## [1.4.13] — Visium in the Squidpy layout, and natural contrasts from any annotation
+## [1.4.14] — Visium in the Squidpy layout, and natural contrasts from any annotation
+
+This release carries loader and catalog features only. The native engine is the same as 1.4.12 and does not include
+the read-1 encoder fix, which is held for a separate 1.4.13 release.
 
 **Spatial author files.** `singlet.load("GSE…")` on a Visium study returns the `spatial` modality by default (for samples
 that carry `spatial_positions.tsv`; other samples are unaffected) in the layout Squidpy and `sc.pl.spatial` read.
