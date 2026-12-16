@@ -459,8 +459,10 @@ singlet_download <- download
 #'   that sample's members are fetched. A local \code{.s1} file written by
 #'   \code{\link{write_s1}} is read with \code{\link{read_s1}}.
 #' @param as Output class: \code{"sce"} (default) for a
-#'   \code{SingleCellExperiment}, or \code{"seurat"} for a \code{Seurat}
-#'   object.
+#'   \code{SingleCellExperiment}, \code{"seurat"} for a \code{Seurat}
+#'   object, or \code{"spe"} for a \code{SpatialExperiment} (needs the
+#'   \pkg{SpatialExperiment} package; see the Visium section). The Visium
+#'   columns of \code{"sce"} are left out to keep that default unchanged.
 #' @param legacy \code{TRUE} reads the legacy \code{.singlet} bundle of an
 #'   accession (deprecated, being retired); the default reads the per-sample study. A
 #'   local \code{.singlet} path is always read as a legacy bundle, and a local
@@ -502,6 +504,10 @@ singlet_download <- download
 #'   HTTP, 1 for a local one) or a whole number. 1 sends them one at a time. Once a study's manifest is read, every sample's
 #'   members and matrix chunks can be fetched in any order, so on a high-latency link several in flight hide the round trips.
 #'   This budget is separate from the decoder's CPU threads; the result does not depend on it.
+#' @param spatial_images Visium samples with the authors' slide images
+#'   (\code{as = "spe"} or \code{"seurat"}): which images to attach,
+#'   \code{"lowres"} (default), \code{"hires"} or both. Images are fetched
+#'   once and cached.
 #' @return A combined \code{SingleCellExperiment} (when \code{as = "sce"}) or
 #'   \code{Seurat} object (when \code{as = "seurat"}) spanning all inputs.
 #'   For a per-sample study, \code{colData} holds the per-cell labels
@@ -515,6 +521,21 @@ singlet_download <- download
 #'   a failed pipeline run) are skipped with a warning and listed, with the
 #'   reason, in \code{metadata(sce)$skipped_samples}
 #'   (\code{obj@misc$skipped_samples} for Seurat).
+#'
+#' @section Visium samples:
+#' With \code{as = "spe"} (a \code{SpatialExperiment}) or \code{as = "seurat"}, samples that hold a spot table
+#' (\code{spatial_positions.tsv}) get \code{colData} columns \code{in_tissue}, \code{in_tissue_source},
+#' \code{array_row}, \code{array_col} and \code{library_id} (the GSM accession). The authors' Space Ranger files are
+#' linked from the manifest (\code{sample$spatial}) or from the study index
+#' \code{https://data.singlet.bio/s1/sp/<GSE>.json}. When the authors' pixel positions exist
+#' (\code{in_tissue_source} \code{"authors"} where they cover a spot), \code{spatialCoords(spe)} are
+#' \code{pxl_col_in_fullres} and \code{pxl_row_in_fullres}, \code{in_tissue} is the authors' flag, and
+#' \code{imgData(spe)} holds the slide images with their \code{scaleFactor} (\code{tissue_lowres_scalef} or
+#' \code{tissue_hires_scalef}). Otherwise \code{spatialCoords} are \code{array_col} and \code{array_row}, \code{in_tissue} is
+#' singlet's count-based call and there are no images. \code{metadata(spe)$spatial[[GSM]]} lists the scale factors, source
+#' URLs, note, \code{positions} (\code{"authors"} or \code{"grid"}) and \code{in_tissue_source}. For Seurat, each library with
+#' author positions, a lowres image and scale factors becomes an image (\code{VisiumV2}, or \code{VisiumV1} before
+#' SeuratObject 5.1); other samples keep the grid in \code{meta.data} only.
 #'
 #' @details
 #' Downloads honor three environment variables: \code{SINGLET_DATA_BASE}
@@ -541,16 +562,23 @@ singlet_download <- download
 #' # Whole studies, combined on their shared gene axis (larger downloads)
 #' sce <- singlet_load(c("GSE138867", "GSE146974"))
 #' obj <- singlet_load("GSE138867", as = "seurat")
+#'
+#' # A Visium sample with the authors' slide image
+#' spe <- singlet_load("GSM7998254", as = "spe")
+#' SpatialExperiment::imgData(spe)
 #' }
 #'
 #' @seealso \code{\link{read_singlet}}, \code{\link{find}},
 #'   \code{\link{find_load}}
 #' @export
-load <- function(x, as = c("sce", "seurat"), cache_dir = NULL, legacy = NULL, modalities = NULL, cell_type_level = 2L,
-                 cell_type_min_score = 0, include_unvalidated = FALSE, sample_facts = TRUE, io_threads = "auto") {
-    lab <- list(cell_type_level = cell_type_level, cell_type_min_score = cell_type_min_score,
-                include_unvalidated = include_unvalidated, sample_facts = sample_facts)
+load <- function(x, as = c("sce", "seurat", "spe"), cache_dir = NULL, legacy = NULL, modalities = NULL, cell_type_level = 2L,
+                 cell_type_min_score = 0, include_unvalidated = FALSE, sample_facts = TRUE, io_threads = "auto",
+                 spatial_images = "lowres") {
     as <- match.arg(as)
+    spatial_images <- .s1_sp_check_images(spatial_images)
+    lab <- list(cell_type_level = cell_type_level, cell_type_min_score = cell_type_min_score,
+                include_unvalidated = include_unvalidated, sample_facts = sample_facts,
+                spatial = as %in% c("spe", "seurat"), spatial_images = spatial_images)
     .s1_io_threads(io_threads)  # a bad value stops here, before any download
     x <- as.character(x)
     if (length(x) == 0L) {
@@ -570,6 +598,9 @@ load <- function(x, as = c("sce", "seurat"), cache_dir = NULL, legacy = NULL, mo
     .require_sce("load()")
     if (as == "seurat") {
         .require_seurat("load(as = \"seurat\")")
+    }
+    if (as == "spe" && !requireNamespace("SpatialExperiment", quietly = TRUE)) {
+        stop("load(as = \"spe\") needs the SpatialExperiment package: BiocManager::install(\"SpatialExperiment\")", call. = FALSE)
     }
 
     # One entry per input: a per-sample study (GSE) or a local file, plus, for a GSM
@@ -617,10 +648,20 @@ load <- function(x, as = c("sce", "seurat"), cache_dir = NULL, legacy = NULL, mo
             .legacy_modalities(.read_singlet_bundle(t1$path, gsms = gsms), modalities)
         }
     })
+    sp <- unlist(lapply(sces, function(s) S4Vectors::metadata(s)$singlet_spatial_parts), recursive = FALSE)
+    sces <- lapply(sces, function(s) {
+        md <- S4Vectors::metadata(s)
+        md$singlet_spatial_parts <- NULL
+        S4Vectors::metadata(s) <- md
+        s
+    })
     sce <- if (length(sces) == 1L) sces[[1]] else .combine_sces(sces)
 
+    if (as == "spe") {
+        return(.s1_sp_to_spe(sce, sp))
+    }
     if (as == "seurat") {
-        return(.sce_to_seurat(sce))
+        return(.sce_to_seurat(sce, sp))
     }
     sce
 }
@@ -675,7 +716,7 @@ singlet_load <- load
 # ---------------------------------------------------------------------------
 # Internal: convert a SingleCellExperiment to a Seurat object.
 # ---------------------------------------------------------------------------
-.sce_to_seurat <- function(sce) {
+.sce_to_seurat <- function(sce, sp = NULL) {
     .require_seurat("load(as = \"seurat\")")
     counts <- SummarizedExperiment::assay(sce, "counts")
     obj <- Seurat::CreateSeuratObject(
@@ -693,6 +734,7 @@ singlet_load <- load
     obj@misc$manifest <- md$manifest
     obj@misc$study_meta <- md$study_meta
     obj@misc$skipped_samples <- md$skipped_samples
+    if (length(sp) > 0L && "library_id" %in% colnames(obj@meta.data)) obj <- .s1_sp_seurat_images(obj, sp)
     obj
 }
 
