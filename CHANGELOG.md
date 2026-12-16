@@ -2,7 +2,7 @@
 
 All notable changes to the singlet project.
 
-## [Unreleased] — Visium samples in the Squidpy / Scanpy layout
+## [1.4.13] — Visium in the Squidpy layout, and natural contrasts from any annotation
 
 **Spatial author files.** `singlet.load("GSE…")` on a Visium study returns the `spatial` modality by default (for samples
 that carry `spatial_positions.tsv`; other samples are unaffected) in the layout Squidpy and `sc.pl.spatial` read.
