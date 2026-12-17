@@ -157,7 +157,7 @@ MODALITIES: Dict[str, ModalitySpec] = {
             'Squidpy/Scanpy layout: obsm["spatial"] = full-resolution pixels (x, y) from the authors\' Space Ranger positions where '
             'GEO has them, else (array_col, array_row); obsm["spatial_grid"] = (array_col, array_row); obs library_id / in_tissue / '
             'in_tissue_source / array_row / array_col; uns["spatial"][gsm] = images (hires, lowres), scalefactors, metadata (incl. '
-            'singlet_summary). On by default for samples that have spatial_positions.tsv',
+            "singlet_summary). On by default for samples that have spatial_positions.tsv",
             optional=(SPATIAL_SUM,),
         ),
     )
@@ -796,6 +796,8 @@ class Study:
         self.study_files: dict = doc.get("study_files") or {}
         self._resolver = _resolver_for(transport)
         self._lock = threading.Lock()
+        #: gsm -> the annotation version its labels were overlaid from, or why the overlay was skipped after it was planned
+        self.label_overlay_notes: Dict[str, str] = {}
         self._maps: Dict[tuple, np.ndarray] = {}
         self._study_meta: Optional[dict] = None
 
@@ -1338,6 +1340,7 @@ def _read_sample(
             if verify:
                 _verify_matrix(study, sm, name, mref, mem, hdr)
             del mem, dec
+        _overlay_labels(study, sm, cols, sel)
         return _SampleData(
             sm.gsm,
             sel,
@@ -1353,6 +1356,29 @@ def _read_sample(
     finally:
         if own_src:
             src.close()
+
+
+def _overlay_labels(study: Study, sm: SampleRef, cols: Dict[str, Any], sel: np.ndarray) -> None:
+    """Replace the stored label columns with the newest annotation version's, where the manifest says there is a newer one.
+
+    See :mod:`singlet.s1.label_overlay`: a relabel writes new sidecars and moves the manifest's ``annotations_default`` without
+    rewriting the sample objects, and this is what keeps a reader's labels and the atlas API's in step. Decides from the
+    manifest alone, so while the two versions agree - every published sample today - nothing is fetched. Never raises: a
+    sidecar that cannot be read or does not match leaves the stored columns as they are, and the reason is recorded in
+    ``study.label_overlay_notes``."""
+    from . import label_overlay as LO
+
+    if not any(c in cols for c in LO.OVERLAY_COLUMNS):
+        return
+    try:
+        p = LO.plan(sm.raw, study.doc, sm.member(CELLS))
+        if p is None:
+            return
+        body = bytes(study.transport.get(p["key"], None, kind="annotations").body)
+        LO.apply_to(cols, body, sel)
+        study.label_overlay_notes[sm.gsm] = p["version"]
+    except Exception as e:  # noqa: BLE001 - labels never fail a read
+        study.label_overlay_notes[sm.gsm] = f"failed: {type(e).__name__}: {str(e)[:120]}"
 
 
 def _stored_bytes(src: _Source, mref: MemberRef) -> bytes:
@@ -1907,7 +1933,9 @@ def _study_to_anndata(
     gsms = _select_samples(study, samples, obs_filter)
     if not gsms:
         raise KeyError(f"no sample of {study.gse} matches the request")
-    if modalities is None and "spatial" not in mods:  # Visium samples return their spatial layout without being asked
+    if (
+        modalities is None and "spatial" not in mods
+    ):  # Visium samples return their spatial layout without being asked
         if any(_member_has_data(study.samples[g], SPATIAL_POS) for g in gsms):
             mods = tuple(k for k in MODALITIES if k in set(mods) | {"spatial"})
     if (

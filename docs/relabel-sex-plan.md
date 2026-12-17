@@ -107,17 +107,34 @@ byte of the old labels is destroyed at any point, which is the reason for doing 
 
 Pick one of:
 
-- **(a) Overlay in the reader.** Teach the loader to read the sidecar named by `annotations_default` and prefer its labels over
-  the `cells` columns when its annotation version is newer than the object's `meta["labels"]["annot_version"]`. Sample objects
-  stay immutable, caches stay valid, and both surfaces answer version 3 immediately. The cost is one extra fetch per sample load
-  and new code in `singlet/s1` — today no loader reads a sidecar at all, so this is a real change with its own tests, not a flag.
+- **(a) Overlay in the reader.** The loader reads the sidecar named by `annotations_default` and prefers its labels over the
+  `cells` columns when its annotation version is newer than the object's `meta["labels"]["annot_version"]`. Sample objects stay
+  immutable, caches stay valid, and both surfaces answer version 3 immediately. The cost is one extra fetch per sample load, and
+  only for samples whose versions differ.
 - **(b) Rewrite the objects.** Rewrite the `cells` member of every affected sample object, accept new digests and keys, update
   the manifests and invalidate the caches. Correct, self-contained, and by far the most expensive and most disruptive option.
 - **(c) Accept the divergence** and document it, with the API on version 3 and object loads on version 2 until the next
   transcode. Cheapest, and leaves two public surfaces contradicting each other on the samples the review complained about.
 
-I recommend **(a)**, with **(b)** folded into the next transcode pass rather than run as a campaign of its own. (c) reproduces,
-in a different place, the problem this work exists to fix.
+**(a) is the chosen option and is implemented** in `singlet/s1/label_overlay.py`, hooked into the one place the read path
+builds a sample's cells columns (`client._read_sample`). (b) should be folded into the next transcode pass rather than run as a
+campaign of its own; (c) would reproduce, in a different place, the problem this work exists to fix.
+
+How the overlay behaves:
+
+- It decides from the manifest alone, so **while the object's version and `annotations_default` agree it fetches nothing**.
+  Checked against every sample of the 355 cached study manifests — 3,634 published samples — it plans no fetch for any of them,
+  so merging it changes neither what a reader returns nor what a read costs until a relabel moves the default.
+- It applies a sidecar only when that sidecar's `cells_digest` equals the digest of the `cells` member it is overlaying, so one
+  computed against a different matrix is never used. Across 1,178 published samples the two always agree today.
+- It aligns by matrix column number, not by position, and a cell the sidecar has no row for reads null — the same as an
+  uncalled cell in the stored columns.
+- It never fails a read. A sidecar that is missing or unreadable leaves the stored columns as they were, and the reason lands
+  in `study.label_overlay_notes`.
+- `SINGLET_S1_LABEL_OVERLAY=0` turns it off and reads the stored columns as written.
+
+`tests/python/test_label_overlay.py` covers this, including end to end through the real read path: with a newer version in the
+manifest a read returns the sidecar's withdrawn calls while the sample object's bytes are unchanged.
 
 ### Stage 3 — objects at the next transcode
 

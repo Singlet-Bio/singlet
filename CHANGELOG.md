@@ -37,6 +37,14 @@ builds the fixtures, fits the thresholds and prints the report; `scripts/relabel
 and cells a relabel would change, without writing anything, and `docs/relabel-sex-plan.md` stages the relabel of published
 samples, with its measured cost and the surfaces it has to keep in step. Nothing is relabelled by this change.
 
+**Reading the newest labels without rewriting the objects.** A sample's labels are stored twice: as columns of the `cells`
+member, which is what a reader returns, and in the label sidecar, which is what the atlas cell index and the API answer from.
+`singlet.s1.label_overlay` lets a reader prefer the sidecar named by the manifest's `annotations_default` when its annotation
+version is newer than the version the object was written with, so relabelling can write sidecars and move the default without
+rewriting content-addressed sample objects. It decides from the manifest alone and fetches nothing while the two versions
+agree, which is every published sample today; it applies a sidecar only when its `cells_digest` matches the `cells` member it
+is overlaying; and it never fails a read. `SINGLET_S1_LABEL_OVERLAY=0` turns it off.
+
 **Compatibility.** The label table is unchanged (schema 2): a no call is a null `sex_chrom` / `sex_score`, which the format has
 always allowed and the atlas already shows as `unknown`. `ambiguous` keeps its meaning. `singlet-annotate` is 0.3.0, and
 `model_version` says which version produced a row; samples labelled by version 2 keep that label until they are relabelled.
