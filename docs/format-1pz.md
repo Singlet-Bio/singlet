@@ -203,8 +203,9 @@ library(singlet)
 # Returns dgCMatrix
 mat <- read_1pz("exon_counts.1pz")
 
-# Or directly into a SingleCellExperiment
-sce <- as_sce("results/")
+# Or a whole output directory: sparse matrices plus cell and gene tables
+d <- singlet_dir_data("results/")
+sce <- BiocSinglet::asSCE(d)   # as a SingleCellExperiment
 ```
 
 ---

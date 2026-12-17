@@ -35,6 +35,7 @@ pip install -e ".[gpu]"
 ## R
 
 ```r
+options(timeout = 600)
 remotes::install_github("Singlet-Bio/singlet", subdir = "r")
 ```
 

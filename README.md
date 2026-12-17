@@ -10,7 +10,7 @@ catalog of re-processed GEO studies.
 pip install singlet                    # Python
 ```
 ```r
-remotes::install_github("Singlet-Bio/singlet", subdir = "r")  # R
+install.packages("singlet", repos = c("https://singlet-bio.r-universe.dev", "https://cloud.r-project.org"))  # R
 ```
 ```cmake
 find_package(Singlet REQUIRED)         # C++
@@ -121,7 +121,8 @@ package is `pip install singlet`; the rows below install the development version
 | Python + analysis extras | `pip install "singlet[analysis] @ git+https://github.com/Singlet-Bio/singlet"` |
 | Python + PyTorch | `pip install "singlet[torch] @ git+https://github.com/Singlet-Bio/singlet"` |
 | Python + local MCP server | `pip install "singlet[mcp] @ git+https://github.com/Singlet-Bio/singlet"` |
-| R | `remotes::install_github("Singlet-Bio/singlet", subdir = "r")` |
+| R | `install.packages("singlet", repos = c("https://singlet-bio.r-universe.dev", "https://cloud.r-project.org"))` |
+| R, Bioconductor objects | `install.packages("BiocSinglet", repos = c("https://singlet-bio.r-universe.dev", BiocManager::repositories()))` |
 | C++ (CMake) | `find_package(Singlet COMPONENTS pz fq pileup)` |
 | Pipeline binary | `cmake -B build -DSINGLET_BUILD_PIPELINE=ON` |
 

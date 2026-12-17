@@ -35,12 +35,22 @@ The GPU module (`singlet.gpu`) is experimental. `singlet[gpu]` installs only
 CuPy; the CUDA extension (`singlet.gpu._core`) must be built from source on a
 CUDA 12 machine and is not produced by `pip install`.
 
-## R (GitHub)
+## R
 
 ```r
-remotes::install_github("Singlet-Bio/singlet", subdir = "r")
+# Binaries for Windows and macOS from the Singlet r-universe; no compiler needed
+install.packages("singlet", repos = c("https://singlet-bio.r-universe.dev", "https://cloud.r-project.org"))
 
-# Requirements: C++17 compiler, libzstd >= 1.4
+# SingleCellExperiment / SpatialExperiment objects
+install.packages("BiocSinglet", repos = c("https://singlet-bio.r-universe.dev", BiocManager::repositories()))
+```
+
+From GitHub instead (downloads the whole repository, about 43 MB, so raise R's 60-second timeout; needs a C++17
+compiler, zstd is bundled):
+
+```r
+options(timeout = 600)
+remotes::install_github("Singlet-Bio/singlet", subdir = "r")
 ```
 
 ## C++ (CMake)
@@ -78,6 +88,7 @@ a deprecated `singlet` command for its MCP server; it is skipped.)
 | Component | Required | Optional |
 |-----------|----------|----------|
 | Python core | numpy, scipy, pandas, anndata, requests, pyarrow, scikit-learn, zstandard, tqdm; C++17 + zstd to build | torch, zarr, tiledbsoma, mcp, matplotlib, scanpy |
-| R package | Rcpp, Matrix, C++17, libzstd | SingleCellExperiment, Seurat |
+| R package (`singlet`) | Rcpp, Matrix, jsonlite, curl, C++17 (zstd bundled) | Seurat |
+| R package (`BiocSinglet`) | singlet, SingleCellExperiment, BiocFileCache | SpatialExperiment |
 | C++ headers | zstd, zlib | htslib (pipeline), CUDA (GPU) |
 | Pipeline binary | htslib, zstd, zlib, OpenMP, ncbi-vdb | LZ4, HDF5 |
