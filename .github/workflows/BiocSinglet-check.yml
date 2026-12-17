@@ -4,7 +4,7 @@ name: BiocSinglet check
 # (R devel) on Linux, macOS and Windows. singlet is installed from r/ in this repository first, since BiocSinglet
 # imports it and it is not on CRAN yet.
 #
-# Network use: the vignette reads the live atlas in the Linux job only, capped at 5 requests a minute (the R CMD check
+# Network use: the vignette and the live tests read the atlas in the Linux job only, capped at 5 requests a minute (the R CMD check
 # workflow's live job takes the other 5 of the 10 allowed). On macOS and Windows BIOCSINGLET_OFFLINE=true builds the
 # vignette without running its live chunks; the offline tests and examples run everywhere.
 
@@ -65,6 +65,8 @@ jobs:
       R_KEEP_PKG_SOURCE: yes
       SINGLET_MAX_REQUESTS_PER_MINUTE: "5"
       BIOCSINGLET_OFFLINE: ${{ matrix.config.live && 'false' || 'true' }}
+      SINGLET_LIVE_TESTS: ${{ matrix.config.live && '1' || '0' }}
+      NOT_CRAN: "true"
       _R_CHECK_FORCE_SUGGESTS_: "false"
 
     steps:

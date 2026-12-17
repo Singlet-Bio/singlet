@@ -58,7 +58,9 @@ jobs:
           - { os: ubuntu-latest,  r: "devel" }
           - { os: ubuntu-latest,  r: "oldrel-1" }
           - { os: macos-latest,   r: "release" }
-          - { os: macos-latest,   r: "devel" }
+          # No macOS binaries of Seurat's dependencies for R devel (cluster fails to build from source): check without
+          # Seurat there; its tests skip when it is missing, and the other six jobs run them.
+          - { os: macos-latest,   r: "devel", no-seurat: true }
           - { os: windows-latest, r: "release" }
           - { os: windows-latest, r: "devel" }
 
@@ -66,6 +68,7 @@ jobs:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       R_KEEP_PKG_SOURCE: yes
       # Network examples are in \donttest{}: run them in the full job only.
+      _R_CHECK_FORCE_SUGGESTS_: ${{ matrix.config.no-seurat && 'false' || 'true' }}
       _R_CHECK_DONTTEST_EXAMPLES_: ${{ matrix.config.full && 'true' || 'false' }}
       SINGLET_LIVE_TESTS: ${{ matrix.config.full && '1' || '0' }}
       SINGLET_MAX_REQUESTS_PER_MINUTE: "5"
@@ -85,7 +88,10 @@ jobs:
       - uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
         with:
           working-directory: r
-          extra-packages: any::rcmdcheck, any::roxygen2
+          dependencies: ${{ matrix.config.no-seurat && '"hard"' || '"all"' }}
+          extra-packages: >-
+            any::rcmdcheck, any::roxygen2
+            ${{ matrix.config.no-seurat && ', any::png, any::digest, any::testthat, any::withr, any::knitr, any::rmarkdown' || '' }}
           needs: check
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
