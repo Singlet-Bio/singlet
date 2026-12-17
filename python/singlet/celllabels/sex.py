@@ -24,11 +24,17 @@ to an absent Y is the mirror image of the version-2 failure and is left uncalled
 * ``no_y_no_xist``: neither a Y nor XIST (nor XIST above the stray rate of known-male samples). Female cells that have lost XIST (common in cancer and pluripotent lines) and male
   cells that have lost the Y look alike here. The loss of XIST is missing evidence, never evidence for a Y.
 * ``y_intermediate``: a chrY rate above the stray rate but below what a Y gives (partial loss of Y, contamination, ambient
-  RNA from other samples in the run).
+  RNA from other samples in the run), or one that rests on a single gene (:data:`Y_GENES_MIN`).
 * ``y_and_xist``: a Y and XIST in the same cells (XXY, a male tumour expressing XIST, doublets, contamination).
 * ``thin``: too few UMIs to tell.
 * ``mixed``: cells of both sexes in one group (pooled donors without demultiplexing, grafts, co-cultures): found before any
   group-level call, from cells whose own evidence is strong. Their cells are called one by one, and the rest are left uncalled.
+
+**Cell lines.** For a sample known to be a cell line (``sample_type="cell line"``, from its catalog record) XIST counts as
+present from :data:`CELL_LINE_XIST_MIN`, under half the general floor, because many female lines keep a weak inactive-X signal.
+Nothing else changes: without XIST there is still no female call, and a line with neither signal is still left uncalled, so a
+male line that has lost its Y does not become female. Pluripotent lines, and organoids grown from them, keep the general floor:
+three lines recorded as male show XIST at 0.3 to 1.1 with no chrY, so a weak signal does not separate the sexes there.
 
 A group's call is given to its cells, so that cells with no XIST or chrY UMI (most of them, in shallow data) get their donor's
 sex, but only after the group was shown not to be mixed. A cell whose own evidence contradicts its group (XIST in a male
@@ -48,7 +54,7 @@ Version history (``model_version`` names it as ``sex=...``):
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Dict, Optional, Sequence
 
 import numpy as np
@@ -124,15 +130,33 @@ THRESHOLDS = {
 }
 SCORE_CAP = 0.999
 
+#: XIST rate that counts as an inactive X in a sample known to be a (non-pluripotent) cell line. The highest rate measured in a
+#: male line with no Y is 0.29; the general floor of 1.1 left most female lines that express XIST uncalled.
+CELL_LINE_XIST_MIN = 0.4
+CELL_LINE = "cell line"
+#: A Y is present only when at least this many of the :data:`CHRY_RATE` genes are each above the stray chrY rate.
+Y_GENES_MIN = 2
+
+
+def thresholds_for(species: str = "human", sample_type: Optional[str] = None) -> SexThresholds:
+    """The thresholds of a sample. ``sample_type`` is the catalog's sample type; only ``"cell line"`` (human, not pluripotent)
+    changes anything, and an unknown type gets the general thresholds."""
+    t = THRESHOLDS[species]
+    if species == "human" and sample_type == CELL_LINE:
+        return replace(t, xist_present_min=CELL_LINE_XIST_MIN)
+    return t
+
 
 @dataclass
 class SexEvidence:
-    """Per-cell measurements: total UMIs, XIST UMIs, core chrY UMIs (:data:`CHRY_RATE`) and all chrY UMIs (:data:`CHRY`)."""
+    """Per-cell measurements: total UMIs, XIST UMIs, core chrY UMIs (:data:`CHRY_RATE`) and all chrY UMIs (:data:`CHRY`).
+    ``y_genes``: cells x genes, the core chrY UMIs gene by gene; None when only their sum is known (no several-gene test)."""
 
     umis: np.ndarray
     xist: np.ndarray
     y: np.ndarray
     y_all: np.ndarray
+    y_genes: Optional[np.ndarray] = None
 
 
 @dataclass
@@ -169,11 +193,14 @@ def measure(X, gene_names: Sequence[str], species: str = "human") -> SexEvidence
     if species not in CHRY:
         raise ValueError(f"no sex genes for species {species!r}")
     X = sps.csr_matrix(X)
+    # one column per gene symbol: a symbol listed twice in the reference is one gene
+    by_gene = [_colsum(X, _genes_index(gene_names, (g,))) for g in CHRY_RATE[species]]
     return SexEvidence(
         umis=np.asarray(X.sum(1)).ravel().astype(np.float64),
         xist=_colsum(X, _genes_index(gene_names, XIST[species])),
-        y=_colsum(X, _genes_index(gene_names, CHRY_RATE[species])),
+        y=np.sum(by_gene, axis=0),
         y_all=_colsum(X, _genes_index(gene_names, CHRY[species])),
+        y_genes=np.stack(by_gene, 1),
     )
 
 
@@ -254,6 +281,11 @@ def decide_group(ev: SexEvidence, sel: np.ndarray, t: SexThresholds) -> dict:
         and nf >= t.mixed_excess * max(e_female, 1.0)
     )
     ys, xs = y_status(y, u, t), xist_status(x, u, t)
+    n_y_genes = None
+    if ev.y_genes is not None:
+        n_y_genes = int((ev.y_genes[sel].sum(0) / max(e, 1e-12) > t.y_stray_max).sum())
+        if ys == "present" and n_y_genes < Y_GENES_MIN:
+            ys = "intermediate"  # one gene alone is not a chromosome
     g = dict(
         n_cells=int(sel.sum()),
         umis=int(u),
@@ -262,6 +294,7 @@ def decide_group(ev: SexEvidence, sel: np.ndarray, t: SexThresholds) -> dict:
         chry_all_umis=int(ev.y_all[sel].sum()),
         y_rate=round(y / max(e, 1e-12), 4),
         xist_rate=round(x / max(e, 1e-12), 4),
+        chry_genes_above_stray=n_y_genes,
         y_status=ys,
         xist_status=xs,
         cells_own_male=nm,
@@ -318,10 +351,12 @@ def call_sex_from_evidence(
     species: str = "human",
     groups: Optional[Sequence[Optional[str]]] = None,
     thresholds: Optional[SexThresholds] = None,
+    sample_type: Optional[str] = None,
 ) -> SexResult:
     """Per-cell sex from measured evidence. ``groups``: donor label per cell ('' or None for cells not assigned to a donor:
-    they are called on their own evidence only); None = the whole sample is one group."""
-    t = thresholds or THRESHOLDS[species]
+    they are called on their own evidence only); None = the whole sample is one group. ``sample_type``: see
+    :func:`thresholds_for`."""
+    t = thresholds or thresholds_for(species, sample_type)
     m = len(ev.umis)
     g = (
         np.array(["sample"] * m, dtype=object)
@@ -382,11 +417,16 @@ def call_sex(
     species: str = "human",
     groups: Optional[Sequence[Optional[str]]] = None,
     thresholds: Optional[SexThresholds] = None,
+    sample_type: Optional[str] = None,
 ) -> SexResult:
     """Per-cell sex of a cells x genes count matrix. ``groups``: donor label per cell ('' or None for cells not assigned to a
-    donor); None = the whole sample is one group."""
+    donor); None = the whole sample is one group. ``sample_type``: see :func:`thresholds_for`."""
     if species not in CHRY:
         raise ValueError(f"no sex genes for species {species!r}")
     return call_sex_from_evidence(
-        measure(X, gene_names, species), species=species, groups=groups, thresholds=thresholds
+        measure(X, gene_names, species),
+        species=species,
+        groups=groups,
+        thresholds=thresholds,
+        sample_type=sample_type,
     )

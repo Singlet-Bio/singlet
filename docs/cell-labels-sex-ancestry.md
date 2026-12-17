@@ -35,6 +35,20 @@ samples known to be female they carry most of the stray chrY UMIs, because reads
 identical in RNA: neither has XIST and neither has chrY above the stray rate. **The absence of XIST is missing evidence, never
 evidence for a Y.**
 
+A Y counts as present only when at least two of the six genes are each above the stray rate. Every male call in the samples
+counted gene by gene already meets this, so it is a safeguard and changes none of them.
+
+### Cell lines
+
+Many female cancer lines keep a weak XIST signal. When the sample is known to be a cell line (`sample_type="cell line"`, from its
+catalog record), XIST counts as present from 0.4 per 10,000 UMIs, where the general floor is 1.1. The highest rate measured in a
+male line that has lost its Y is 0.29, so such a line still gets no call. The floor was set on the truth panel and a first draw of
+new samples, then checked on a second draw of 219 cell-line samples: it added 20 female calls, all of them right.
+
+Pluripotent lines and organoids keep the general floor. Three pluripotent lines recorded as male show XIST at 0.3 to 1.1 with no
+chrY, so a weak signal does not separate the sexes there. A sample whose type is unknown also keeps the general floor, and so does
+the C++ caller, which has no sample type.
+
 ### Mixed samples come first
 
 Before any group-level call, the group is tested for cells of both sexes: cells whose own chrY count no stray rate explains
@@ -92,6 +106,56 @@ it calls a Y present, which the Python group call does not (the committed fixtur
 the truth panel cannot measure that requirement). The two are separate implementations of one decision table and are kept in
 step by hand; only the Python side is measured against the truth panel. The atlas labels have never come from the C++ file.
 
+## Accuracy by sample type
+
+`docs/label-accuracy.tsv` records how often each label is right, by sample type, for the published rule and the current one.
+Known sex is the Cellosaurus sex of a line or the donor sex in GEO. Known ancestry is the Cellosaurus population of a line or the
+ancestry in GEO. The brackets are 95% intervals that allow for samples of one study being alike.
+
+Sex, on the 1,186 samples recounted from the public matrices (the 388 of the truth panel and 798 drawn since):
+
+| sample type | samples | published rule: called | right | current rule: called | right |
+|---|---|---|---|---|---|
+| primary tissue | 228 | 99% | 98% (96-99) | 94% | 98% (95-99) |
+| blood | 105 | 100% | 93% (87-97) | 84% | 93% (86-97) |
+| organoid | 148 | 76% | 81% (70-89) | 53% | 95% (83-99) |
+| pluripotent stem cell line | 174 | 83% | 68% (56-78) | 56% | 93% (83-97) |
+| cell line, female | 253 | 87% | 56% (46-65) | 51% | 88% (76-95) |
+| cell line, male | 224 | 88% | 98% (92-100) | 64% | 100% (93-100) |
+| xenograft | 51 | 80% | 66% (26-91) | 55% | 96% (82-99) |
+| primary cell culture | 0 | not measured | | not measured | |
+
+The draw is spread over studies and lines and capped per type, so its rows describe a type and their sum does not describe the
+atlas. The file also scores the published rule on all 5,716 samples with known sex; there it is right on 53% of the calls it makes
+on female cell lines and on 27% for female pluripotent lines.
+
+The current rule gives 37 calls that disagree with the record. In each one the counts carry a clear Y in a sample recorded as
+female, or an inactive X with no Y in one recorded as male. Thirteen of them are samples matched to the line HUVEC-C, a name also
+used for primary endothelial cells of any donor. These look like wrong records, which has not been checked against another source,
+so they count as errors.
+
+Ancestry, published rule, on the 1,439 samples with a known ancestry that names one 1000 Genomes group:
+
+| sample type | samples | given one group | right |
+|---|---|---|---|
+| primary tissue | 301 | 84% | 92% (84-96) |
+| blood | 227 | 79% | 92% (81-97) |
+| organoid | 89 | 85% | 79% (49-94) |
+| pluripotent stem cell line | 142 | 88% | 85% (66-94) |
+| cell line | 532 | 85% | 97% (91-99) |
+| xenograft | 36 (3 studies) | 72% | 100% (44-100) |
+| primary cell culture | 0 | not measured | |
+
+`admixed` counts as giving no group. The current ancestry rule is not measured for any type, because it needs the per-donor allele
+depths, which are not public.
+
+```bash
+python scripts/label_accuracy.py table   # rebuild the file from the committed counts, offline
+python scripts/label_accuracy.py fetch   # add samples (at most 10 requests a minute, 150 in total)
+```
+
+`tests/python/test_label_accuracy.py` fails when the file no longer matches the rules in the code.
+
 ## The truth panel
 
 `tests/python/data/sex_truth/` holds public samples whose chromosomal sex is known from outside the reads — Cellosaurus cell
@@ -125,7 +189,7 @@ magnitude (a chrY rate at the level of a Y copy in a sample recorded as female, 
 male); they are listed with their measurements in `panel.json` under `known_truth_disagreements`, and they stay in the accuracy
 figures. The panel is deliberately enriched in cell lines, so it is harder than the atlas as a whole.
 
-Coverage is not uniform, and the panel says where it is low:
+Coverage is not uniform, and the panel says where it is low (with the general XIST floor, without the sample type):
 
 | sample kind | known sex | samples | called | coverage | accuracy on calls |
 |---|---|---|---|---|---|

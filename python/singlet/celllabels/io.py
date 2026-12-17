@@ -51,6 +51,9 @@ class SampleInput:
     gene_ids: List[str] = field(
         default_factory=list
     )  # Ensembl ids of the columns of ``X`` (version suffix as stored)
+    sample_type: str = (
+        ""  # catalog sample type; 'cell line' (not pluripotent) changes the sex rule, '' = unknown
+    )
 
     @property
     def barcode_digest(self) -> str:

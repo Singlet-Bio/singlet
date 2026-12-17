@@ -160,12 +160,13 @@ def test_sex_intermediate_chry_is_no_call():
 def test_sex_male_with_xist_is_conflict():
     rng = np.random.default_rng(3)
     n = 800
-    genes = ["XIST", "RPS4Y1", "A"]
+    genes = ["XIST", "RPS4Y1", "DDX3Y", "A"]
     lib = rng.integers(2000, 8000, n)
-    X = np.zeros((n, 3), np.float32)
-    X[:, 2] = lib
+    X = np.zeros((n, 4), np.float32)
+    X[:, 3] = lib
     X[:, 0] = rng.poisson(lib * 1e-3)
-    X[:, 1] = rng.poisson(lib * 5e-4)
+    X[:, 1] = rng.poisson(lib * 3e-4)
+    X[:, 2] = rng.poisson(lib * 2e-4)
     r = SX.call_sex(sps.csr_matrix(X), genes)
     assert r.groups["sample"]["call"] is None and r.groups["sample"]["reason"] == "y_and_xist"
 
@@ -178,6 +179,45 @@ def test_sex_female_and_male_calls_with_scores():
     X, genes = _sex_counts(600, 0)
     r = SX.call_sex(X, genes)
     assert r.groups["sample"]["call"] == "female" and (r.label == "female").mean() > 0.97
+
+
+def _line(xist_rate, y_rates=(0.0, 0.0), n=800, seed=5):
+    """A sample with the given XIST and chrY (RPS4Y1, DDX3Y) rates, per 10,000 UMIs."""
+    rng = np.random.default_rng(seed)
+    genes = ["XIST", "RPS4Y1", "DDX3Y", "A"]
+    lib = rng.integers(10_000, 30_000, n)
+    X = np.zeros((n, 4), np.float32)
+    X[:, 3] = lib
+    for j, r in enumerate((xist_rate, *y_rates)):
+        X[:, j] = rng.poisson(lib * r / 1e4)
+    return sps.csr_matrix(X), genes
+
+
+def test_sex_weak_xist_is_female_only_in_a_known_cell_line():
+    X, genes = _line(0.7)
+    assert SX.call_sex(X, genes).groups["sample"]["reason"] == "no_y_no_xist"
+    r = SX.call_sex(X, genes, sample_type="cell line")
+    assert r.groups["sample"]["call"] == "female"
+    # a pluripotent line, or any other type, keeps the general floor
+    for other in ("pluripotent stem cell line", "organoid", "xenograft", "", None):
+        assert SX.call_sex(X, genes, sample_type=other).groups["sample"]["call"] is None
+
+
+@pytest.mark.parametrize("xist_rate", [0.0, 0.05, 0.29])
+def test_sex_male_line_without_a_y_is_never_female(xist_rate):
+    # up to the highest XIST rate measured in a male line that has lost its Y
+    X, genes = _line(xist_rate)
+    g = SX.call_sex(X, genes, sample_type="cell line").groups["sample"]
+    assert g["call"] is None and g["reason"] == "no_y_no_xist"
+
+
+def test_sex_one_chry_gene_is_not_a_y():
+    X, genes = _line(0.0, (5.0, 0.0))
+    g = SX.call_sex(X, genes).groups["sample"]
+    assert g["call"] is None and g["reason"] == "y_intermediate"
+    assert g["chry_genes_above_stray"] == 1
+    X, genes = _line(0.0, (4.0, 1.0))
+    assert SX.call_sex(X, genes).groups["sample"]["call"] == "male"
 
 
 def _af(m, rng):

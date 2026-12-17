@@ -90,13 +90,20 @@ def annotate_sample(
     # ---- sex (pooled per donor when demultiplexed)
     t = time.time()
     sx = SX.call_sex(
-        s.X, s.gene_names, species=s.species, groups=None if s.donor is None else list(s.donor)
+        s.X,
+        s.gene_names,
+        species=s.species,
+        groups=None if s.donor is None else list(s.donor),
+        sample_type=s.sample_type,
     )
     df["sex_chrom"] = pd.array(sx.label, dtype="string")
     df["sex_score"] = sx.score.astype(np.float32)
     rs, rc = np.unique(sx.reason.astype(str), return_counts=True)
     summary["sex"] = dict(
-        model=SX.MODEL, groups=sx.groups, cell_reasons={str(a): int(b) for a, b in zip(rs, rc)}
+        model=SX.MODEL,
+        sample_type=s.sample_type,
+        groups=sx.groups,
+        cell_reasons={str(a): int(b) for a, b in zip(rs, rc)},
     )
     mixed_sample = s.donor is None and any(g.get("mixed") for g in sx.groups.values())
     summary["timings"]["sex_s"] = time.time() - t

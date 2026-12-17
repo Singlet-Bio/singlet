@@ -23,6 +23,11 @@ by one. `ZFY`, `TXLNGY`, `NLGN4Y` and `PRKY` are still measured and reported but
 they carry most of the stray chrY UMIs. The pipeline's C++ caller (`sex_call.json`) applies the same thresholds and reports the
 same reasons.
 
+**Cell lines, and accuracy by sample type.** A sample known to be a (non-pluripotent) cell line is judged with a lower XIST floor
+(`call_sex(..., sample_type="cell line")`, `SampleInput.sample_type`), which doubles the female lines called without adding a wrong
+call; a male line that has lost its Y still gets no call. A Y now needs two chrY genes above the stray rate. The accuracy of both
+labels by sample type is recorded in `docs/label-accuracy.tsv` (`scripts/label_accuracy.py`) and checked in CI.
+
 **Ancestry (`ancestry=1kgp-supervised-admixture/2`).** The model is unchanged; it now abstains with a reason instead of
 reporting a label it cannot support: `shallow`, `pooled`, `altered genome` (loss of heterozygosity, as in most cancer lines),
 `unstable` (the estimate does not survive resampling the sites — computed before, but never used to withhold a call),
