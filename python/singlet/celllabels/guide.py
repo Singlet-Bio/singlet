@@ -43,6 +43,10 @@ def load_nodes() -> List[dict]:
         while c["parent"] != "root":
             c = byid[c["parent"]]
         n["_compartment"] = c["id"]
+        rule = TISSUE_CL.get(n["id"])
+        if rule is not None:  # every CL id the node can stand for
+            alt = [n["cl"]] + [cl for _, cl in rule[0]] + [rule[1]]
+            n["also_cl"] = sorted(set(list(n.get("also_cl") or []) + alt) - {n["cl"]})
     return nodes
 
 
@@ -97,11 +101,18 @@ TISSUE_GROUPS: Dict[str, List[str]] = {
         "pleura",
         "alveol",
         "respiratory",
+        "nsclc",
+        "sclc",
+        "luad",
+        "lusc",
     ],
     "kidney": [
         "kidney",
         "renal",
         "nephron",
+        "rcc",
+        "ccrcc",
+        "wilms",
         "glomerul",
         "ureter",
         "cortex of kidney",
@@ -109,8 +120,8 @@ TISSUE_GROUPS: Dict[str, List[str]] = {
         "papilla",
     ],
     "bladder": ["bladder", "urethra", "urothel"],
-    "liver": ["liver", "hepat", "bile duct", "gallbladder", "biliary"],
-    "pancreas": ["pancrea", "islet"],
+    "liver": ["liver", "hepat", "bile duct", "gallbladder", "biliary", "cholangiocarcinom"],
+    "pancreas": ["pancrea", "islet", "pdac"],
     "gut": [
         "colon",
         "intestin",
@@ -188,6 +199,22 @@ TISSUE_GROUPS: Dict[str, List[str]] = {
         "ca1",
         "ca2",
         "ca3",
+        "cerebr",
+        "occipital",
+        "parietal",
+        "frontal lobe",
+        "temporal lobe",
+        "prefrontal",
+        "entorhinal",
+        "cingulate",
+        # tumours named after the organ they arise in
+        "gliom",
+        "glioblastom",
+        "oligodendrogliom",
+        "astrocytom",
+        "ependymom",
+        "medulloblastom",
+        "meningiom",
     ],
     "spinal_cord": ["spinal cord"],
     "eye": [
@@ -203,6 +230,8 @@ TISSUE_GROUPS: Dict[str, List[str]] = {
         "optic",
         "conjunctiva",
         "rpe",
+        "retinoblastom",
+        "uveal melanom",
     ],
     "pns": [
         "ganglion",
@@ -260,6 +289,9 @@ TISSUE_GROUPS: Dict[str, List[str]] = {
         "periosteum",
         "enthesis",
         "rib",
+        "osteosarcom",
+        "chondrosarcom",
+        "giant cell tumo",
     ],
     "vessel": ["aorta", "artery", "arterial", "vein", "vessel", "atherosclerotic", "vascular"],
     "serosa": ["peritone", "pleural cavity", "ascites", "mesentery", "serosa", "mesotheli"],
@@ -282,7 +314,8 @@ _PAT = [
     (g, re.compile("|".join(r"\b" + re.escape(k) for k in ks))) for g, ks in TISSUE_GROUPS.items()
 ]
 _BRAIN_STRONG = re.compile(
-    r"brain|cerebr|hippocamp|hypothalam|cerebell|striatum|thalam|neocortex|isocortex|gyrus|forebrain|midbrain"
+    r"brain|cerebr|hippocamp|hypothalam|cerebell|striatum|thalam|neocortex|isocortex|gyrus|forebrain|midbrain|occipital|"
+    r"parietal|frontal lobe|temporal lobe|prefrontal|entorhinal|cingulate|gliom|glioblastom|astrocytom|ependymom|medulloblastom"
 )
 
 
@@ -291,6 +324,8 @@ def tissue_groups(text: Optional[str]) -> Set[str]:
     t = str(text or "").lower()
     if not t or t in ("any", "unknown", "na", "nan", "none"):
         return set()
+    # 'bone marrow' is marrow, not bone: without this, marrow-tagged nodes (red pulp macrophage) were allowed in osteosarcoma
+    t = re.sub(r"\bbone[ _-]+marrow", "marrow", t)
     out = {g for g, p in _PAT if p.search(t)}
     # generic anatomy words ('cortex', 'nucleus', 'ventricle') mean brain only when no other organ is named
     if "brain" in out and (out - {"brain", "embryo", "tumor"}) and not _BRAIN_STRONG.search(t):
@@ -308,27 +343,75 @@ def _node_groups(node: dict) -> Optional[Set[str]]:
     return out or None
 
 
+def _groups(node: dict) -> Optional[Set[str]]:
+    """A node's tissue groups, judged by organ when it names one besides 'embryo' ('fetal liver'); None = ubiquitous."""
+    ng = _node_groups(node)
+    if ng is not None and "embryo" in ng and len(ng) > 1:
+        ng = ng - {"embryo"}
+    return ng
+
+
+# A node confined to at most this many organ groups, and to fewer than its parent, is tissue-specific.
+MAX_SPECIFIC_GROUPS = 3
+
+
+def tissue_specific(node: dict, byid: Dict[str, dict]) -> bool:
+    """True when a node is a specialisation of its parent to a few organs: confined to fewer tissues than the parent and to at
+    most ``MAX_SPECIFIC_GROUPS`` organ groups (decidual macrophage under macrophage, airway smooth muscle under smooth muscle,
+    Kupffer cells, microglia). Compartments are never tissue-specific in this sense (a neuron or a myocyte can be sampled from
+    any dissection), nor are circulating immune nodes or types found across many organs (plasma cells, resident memory T
+    cells)."""
+    if node["parent"] == "root":
+        return False
+    ng = _groups(node)
+    if ng is None or ("blood" in ng and node.get("_compartment") == "immune"):
+        return False
+    if len(ng - {"embryo", "tumor"}) > MAX_SPECIFIC_GROUPS:
+        return False
+    pg = _groups(byid[node["parent"]])
+    return pg is None or not pg <= ng
+
+
 def allowed_nodes(
     nodes: Sequence[dict], tissue: Optional[str], disease: Optional[str] = None
 ) -> Set[str]:
-    """Ids of the nodes allowed in a sample of ``tissue`` (free text) with ``disease`` (free text, only 'tumour' words count)."""
-    sg = tissue_groups(tissue) | ({"tumor"} if "tumor" in tissue_groups(disease) else set())
-    if not sg - {
-        "tumor",
-        "embryo",
-    }:  # no organ named ('tumour', 'fetal' alone): every node stays possible
-        return {n["id"] for n in nodes}
+    """Ids of the nodes allowed in a sample of ``tissue`` (free text) with ``disease`` (free text: its 'tumour' words, and the
+    organ a tumour type names, count).
+
+    When the sample names an organ, a node tagged with tissues is allowed where one of them matches (circulating immune nodes
+    wherever a tissue is named). When it names none (empty or unrecognised text, or 'tumour' / 'fetal' alone), the tree keeps
+    every compartment and every node that is not :func:`tissue_specific` on its whole path, plus nodes tagged with what the text
+    does say ('tumour', 'fetal'): a cell from an unknown tissue stops at the broadest type its evidence supports instead of
+    taking a leaf from a tissue that was never sampled. (Failing open here put about a million cells of unknown-tissue
+    samples under 'decidual resident macrophage' and airway or alveolar types.)"""
+    dg = tissue_groups(disease)
+    sg = tissue_groups(tissue) | ({"tumor"} if "tumor" in dg else set())
+    # no organ in the tissue text: the diagnosis may name one ('osteosarcoma')
+    if not sg - {"tumor", "embryo"}:
+        sg |= dg - {"embryo"}
     byid = {n["id"]: n for n in nodes}
     ok: Set[str] = set()
-    for n in nodes:
-        ng = _node_groups(n)
-        if ng is None:
-            ok.add(n["id"])
-            continue
-        if "embryo" in ng and len(ng) > 1:
-            ng = ng - {"embryo"}  # 'fetal liver' etc.: judge by the organ
-        if ng & sg or ("blood" in ng and n.get("_compartment") == "immune"):
-            ok.add(n["id"])
+    if not sg - {"tumor", "embryo"}:
+        for n in nodes:
+            ng = _groups(n)
+            if ng is not None and ng & sg:
+                ok.add(n["id"])
+                continue
+            c, fine = n, True
+            while fine:
+                if tissue_specific(c, byid):
+                    fine = False
+                elif c["parent"] == "root":
+                    break
+                else:
+                    c = byid[c["parent"]]
+            if fine:
+                ok.add(n["id"])
+    else:
+        for n in nodes:
+            ng = _groups(n)
+            if ng is None or ng & sg or ("blood" in ng and n.get("_compartment") == "immune"):
+                ok.add(n["id"])
     for i in list(ok):
         p = byid[i]["parent"]
         while p != "root" and p not in ok:
@@ -337,12 +420,63 @@ def allowed_nodes(
     return ok
 
 
+# Nodes keyed in the guide to a CL term that names one organ, although the node is used in several. The term is resolved from
+# the sample's tissue text: (pattern, CL id) pairs tried in order, then the default, a CL ancestor that names no organ.
+# ``also_cl`` keeps every alternative so evaluation maps truth labels of any of them to the node.
+TISSUE_CL: Dict[str, tuple] = {
+    # CL:4033043 'lung interstitial macrophage'; elsewhere CL:0000864 'tissue-resident macrophage'
+    "interstitial_macrophage": ([(r"\blung|\balveol|\bbronch", "CL:4033043")], "CL:0000864"),
+    # CL:0000845 '... of spleen', CL:0009060 '... of lymph node'; elsewhere CL:0000785 'mature B cell'
+    "b_marginal_zone": (
+        [(r"\bspleen|\bsplenic", "CL:0000845"), (r"\blymph node", "CL:0009060")],
+        "CL:0000785",
+    ),
+    # CL:0000874 'splenic red pulp macrophage', CL:0002476 'bone marrow macrophage'; elsewhere 'tissue-resident macrophage'
+    "splenic_red_pulp_macrophage": (
+        [(r"\bspleen|\bsplenic", "CL:0000874"), (r"\bbone marrow|\bmarrow", "CL:0002476")],
+        "CL:0000864",
+    ),
+    # CL:1000275 '... of small intestine', CL:1000280 '... of colon', CL:4047034 '... of stomach'; else 'enteric smooth muscle cell'
+    "intestinal_smooth_muscle": (
+        [
+            (r"\bsmall intestin|\bileum|\bjejunum|\bduodenum", "CL:1000275"),
+            (r"\bcolon|\bcolorectal|\brectum|\bcecum|\bcaecum", "CL:1000280"),
+            (r"\bstomach|\bgastric", "CL:4047034"),
+        ],
+        "CL:0002504",
+    ),
+    # CL:2000044 'brain microvascular endothelial cell'; in retina or spinal cord CL:0002144 'capillary endothelial cell'
+    "brain_capillary_endothelial": (
+        [(r"\bbrain|\bcerebr|\bcortex|\bcortical", "CL:2000044")],
+        "CL:0002144",
+    ),
+}
+
+
+def node_cl(node: dict, tissue: Optional[str]) -> str:
+    """The CL id a node stands for in a sample of ``tissue`` (free text)."""
+    rule = TISSUE_CL.get(node.get("id", ""))
+    if rule is None:
+        return str(node.get("cl") or "")
+    t = str(tissue or "").lower()
+    for pat, cl in rule[0]:
+        if re.search(pat, t):
+            return cl
+    return rule[1]
+
+
 # --------------------------------------------------------------------------------------------------------- compiled guide
 def _colnorm(W: sps.spmatrix) -> sps.csc_matrix:
     W = sps.csc_matrix(W, dtype=np.float32, copy=True)
     s = np.asarray(W.sum(0)).ravel()
     s[s == 0] = 1
     return sps.csc_matrix(W @ sps.diags((1.0 / s).astype(np.float32)))
+
+
+# A node is entered only when at least this many of its own positive markers (those its ancestors do not list) are measured
+# in the sample. With fewer, one gene decides the node: CD200, the one marker left to 'lymphatic capillary' once the lymphatic
+# markers it shares with its parent are stripped, is induced on activated T cells and sent whole samples of them there.
+MIN_MARKERS = 3
 
 
 class Guide:
@@ -356,13 +490,14 @@ class Guide:
         disease: Optional[str] = None,
         nodes: Optional[Sequence[dict]] = None,
         strip_ancestor_markers: bool = True,
+        min_markers: int = MIN_MARKERS,
     ):
         self.species = species
+        self.min_markers = int(min_markers)
         all_nodes = list(nodes) if nodes is not None else load_nodes()
         kept = [n for n in all_nodes if species in n.get("species", ["human", "mouse"])]
-        if tissue or disease:
-            ok = allowed_nodes(kept, tissue, disease)
-            kept = [n for n in kept if n["id"] in ok]
+        ok = allowed_nodes(kept, tissue, disease)
+        kept = [n for n in kept if n["id"] in ok]
         ids = {n["id"] for n in kept}
         while True:  # drop nodes whose parent was filtered out
             k = len(kept)
@@ -432,7 +567,7 @@ class Guide:
         self.Wneg = _colnorm(
             sps.csc_matrix((np.ones(len(rows_n)), (rows_n, cols_n)), shape=(G, n_nodes))
         )
-        self.cl = np.array([n.get("cl") or "" for n in self.nodes], dtype=object)
+        self.cl = np.array([node_cl(n, tissue) for n in self.nodes], dtype=object)
         self.names = np.array([n.get("name") or n["id"] for n in self.nodes], dtype=object)
 
     def _markers(self, n: dict):
@@ -459,8 +594,9 @@ class Guide:
         return order
 
     def gateable(self, j: int) -> List[int]:
-        """Children of ``j`` that have at least one marker present in the sample (the only ones gating can enter)."""
-        return [c for c in self.children[j] if self.n_markers_found[c] > 0]
+        """Children of ``j`` with at least ``min_markers`` of their own markers measured in the sample (the only ones gating
+        can enter)."""
+        return [c for c in self.children[j] if self.n_markers_found[c] >= max(1, self.min_markers)]
 
     def path(self, j: int) -> List[int]:
         out = []

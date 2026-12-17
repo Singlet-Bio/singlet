@@ -15,14 +15,16 @@ from . import output as O
 from . import sex as SX
 from .io import SampleInput
 
-ANNOTATE_VERSION = (
-    "0.2.0"  # 0.2.0: full CL path with per-level confidences (label schema 2); models unchanged
-)
+# 0.2.0: full CL path with per-level confidences (label schema 2); models unchanged
+# 0.3.0: guide gating v2.1 (no tissue-specific node when the tissue is unknown; nodes need MIN_MARKERS own markers; look-ahead
+#        cannot lift a compartment its own markers contradict; CL id of organ-keyed nodes resolved from the tissue)
+ANNOTATE_VERSION = "0.3.0"
+GUIDE_RULES = "cellguide-v2.1"  # the cellguide-v2 node list under the 0.3.0 gating rules
 
 
 def model_version(method: str = "guide") -> str:
     return (
-        f"singlet-annotate={ANNOTATE_VERSION};celltype={method}/cellguide-v2/{G.cl_version().split('/')[2]};"
+        f"singlet-annotate={ANNOTATE_VERSION};celltype={method}/{GUIDE_RULES}/{G.cl_version().split('/')[2]};"
         f"sex=xist-chrY-split/2;ancestry=1kgp-supervised-admixture/1/{ANC.HANCESTRO_VERSION.split('/')[-1]}"
     )
 
