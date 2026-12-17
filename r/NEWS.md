@@ -37,6 +37,8 @@ package, BiocSinglet, which builds on this one.
   `~/.singlet/cache` fallback is gone.
 - Examples that use the network run inside `try()` and skip without a connection. Tests that read the live atlas run only
   with `SINGLET_LIVE_TESTS=1`, never on CRAN.
+- `download()` now writes every vocabulary pack and the pack index into the local copy, also packs already loaded in the
+  session, so the copy loads without the network (it could miss a pack before).
 - The `interop` vignette (Bioconductor workflows on pipeline outputs) was removed; BiocSinglet's vignette covers
   Bioconductor use.
 

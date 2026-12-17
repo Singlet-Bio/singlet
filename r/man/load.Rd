@@ -142,7 +142,8 @@ cache location).
 
 \code{options(singlet.max_requests_per_minute = n)} (or the environment variable
 \code{SINGLET_MAX_REQUESTS_PER_MINUTE}) caps the request rate to the Singlet
-hosts: requests are sent one at a time, at least \code{60 / n} seconds apart.
+hosts: requests are sent one at a time, at least \code{60 / n} seconds apart
+(servers on \code{localhost} are not paced).
 Use it for long scripts that read many studies. When both are set, the
 lower rate applies. There is no cap by default.
 

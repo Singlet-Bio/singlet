@@ -100,11 +100,11 @@ Per-sample studies carry per-cell labels, cell calls and QC columns, and the
 cell table has them in front of the GEO sample metadata (`?singlet_labels`):
 
 ```{r labels}
-d <- singlet_load("GSE286650")
+d <- singlet_load("GSM4728858")
 table(d$cells$cell_type, d$cells$sex_chrom)  # CL label at level <= 2 (compartment, lineage)
 head(d$cells[, c("cell_type_ontology_term_id", "cell_type_deepest", "ancestry_hancestro", "called_ed")])
 # select cells by label before the matrices are downloaded
-cm <- singlet_cells("GSE286650", cell_type == "cardiac muscle cell" & sex_chrom == "male")
+big <- singlet_cells("GSE156310", called_ed & n_umi_exon > 5000, samples = "GSM4728858")
 ```
 
 - `cell_type` / `cell_type_ontology_term_id`: per-study accuracy 0.84 at level 1 and 0.75 at level 2;

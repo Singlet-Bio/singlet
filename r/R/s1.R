@@ -194,7 +194,7 @@
     url <- paste0(tr$base, "/", key)
     last <- NULL
     for (attempt in 0:retries) {
-        .singlet_throttle()
+        .singlet_throttle(url)
         res <- tryCatch(curl::curl_fetch_memory(url, .s1_handle(range, if_none_match)), error = function(e) e)
         if (inherits(res, "error")) {
             last <- conditionMessage(res)
@@ -245,7 +245,8 @@
     one <- function(r) guard(.s1_get(tr, r$key, r$range, total_of(r)))
     if (n == 0L) return(list())
     # a request-rate ceiling (option singlet.max_requests_per_minute) sends them one at a time
-    if (tr$kind != "http" || io_threads <= 1L || !is.na(.singlet_rate_limit())) return(lapply(reqs, one))
+    paced <- !is.na(.singlet_rate_limit()) && !.singlet_local_url(tr$base)
+    if (tr$kind != "http" || io_threads <= 1L || paced) return(lapply(reqs, one))
     want <- ceiling(io_threads / n)
     parts <- list()
     for (j in seq_len(n)) {
@@ -1295,10 +1296,18 @@ singlet_cells <- function(x, where = NULL, samples = NULL, columns = NULL, layer
         old <- setdiff(list.files(file.path(root, "s", g), pattern = "\\.s1$"), basename(study$samples[[g]]$key))
         if (length(old)) unlink(file.path(root, "s", g, old))
     }
-    for (id in unique(unlist(study$packs))) if (!is.null(id) && nzchar(id)) tryCatch(.s1_pack(study, id), error = function(e) NULL)
+    # every vocabulary pack on disk in this tree, also one this session already holds in memory, so the copy is complete
+    for (id in unique(unlist(study$packs))) {
+        if (is.null(id) || !nzchar(id)) next
+        tryCatch({
+            raw <- .s1_pack(study, id)
+            f <- file.path(.s1_pack_dir(study), paste0(substr(pz2_sha256_(raw), 1L, 32L), ".pack"))
+            if (!file.exists(f)) writeBin(raw, f)
+        }, error = function(e) NULL)
+    }
     # the pack index too, so a load of the local copy can resolve any pack without the network
     ip <- file.path(.s1_pack_dir(study), "index.json")
-    if (!file.exists(ip) && identical(study$transport$kind, "http")) {
+    if (!file.exists(ip)) {
         tryCatch(writeBin(.s1_get_ref(study$transport, "index.json")$body, ip), error = function(e) NULL)
     }
     mp <- file.path(root, "m", paste0(study$gse, ".json"))

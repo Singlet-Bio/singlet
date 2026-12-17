@@ -323,7 +323,7 @@ set_api_key <- function(key) {
     old_to <- getOption("timeout")
     on.exit(options(timeout = old_to), add = TRUE)
     options(timeout = max(600, old_to))
-    .singlet_throttle()
+    .singlet_throttle(url)
     status <- tryCatch(
         utils::download.file(url, tmp, mode = "wb", quiet = TRUE),
         error = function(e) {
@@ -552,7 +552,8 @@ singlet_download <- download
 #'
 #' \code{options(singlet.max_requests_per_minute = n)} (or the environment variable
 #' \code{SINGLET_MAX_REQUESTS_PER_MINUTE}) caps the request rate to the Singlet
-#' hosts: requests are sent one at a time, at least \code{60 / n} seconds apart.
+#' hosts: requests are sent one at a time, at least \code{60 / n} seconds apart
+#' (servers on \code{localhost} are not paced).
 #' Use it for long scripts that read many studies. When both are set, the
 #' lower rate applies. There is no cap by default.
 #'
@@ -754,7 +755,7 @@ singlet_find <- find
             headers <- c(headers, "Authorization" = paste("Bearer", key))
         }
         do.call(curl::handle_setheaders, c(list(h), as.list(headers)))
-        .singlet_throttle()
+        .singlet_throttle(url)
         res <- tryCatch(
             curl::curl_fetch_memory(url, handle = h),
             error = function(e) {
@@ -787,7 +788,7 @@ singlet_find <- find
     }
     old <- options(HTTPUserAgent = .singlet_user_agent())
     on.exit(options(old), add = TRUE)
-    .singlet_throttle()
+    .singlet_throttle(url)
     # base::url() reports the HTTP status as a warning before failing; fold
     # it into the error instead of leaving a stray warning behind.
     notes <- character(0)

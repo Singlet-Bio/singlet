@@ -132,7 +132,13 @@
     if (length(n) == 0L) NA_real_ else min(n)
 }
 
-.singlet_throttle <- function() {
+# A server on this machine (a test server, a local mirror) is not paced.
+.singlet_local_url <- function(url) {
+    !is.null(url) && grepl("^[a-z]+://(localhost|127\\.0\\.0\\.1|\\[::1\\])([:/]|$)", url, ignore.case = TRUE)
+}
+
+.singlet_throttle <- function(url = NULL) {
+    if (.singlet_local_url(url)) return(invisible(FALSE))
     n <- .singlet_rate_limit()
     if (is.na(n)) return(invisible(FALSE))
     gap <- 60 / n + 0.05

@@ -7,7 +7,7 @@
 #
 #   python -P tests/python/_s1_synth.py /some/dir --labels ; export SINGLET_S1_LABELS_ROOT=/some/dir
 #
-# Without it (and without Python + the singlet package to build it) they skip. SINGLET_LIVE_TESTS=1 adds a read of GSE286650
+# Without it (and without Python + the singlet package to build it) they skip. SINGLET_LIVE_TESTS=1 adds a read of GSM4728858
 # from data.singlet.bio.
 
 T_PATH <- "CL:0000988>CL:0000542>CL:0000084>CL:0000624"
@@ -186,11 +186,11 @@ test_that("singlet_cells() filters on labels and hides the doublet score unless 
     })
 })
 
-test_that("live: GSE286650 from data.singlet.bio has the labels in colData", {
+test_that("live: GSM4728858 from data.singlet.bio has the labels in the cell table", {
     skip_if_no_live()
     skip_if_not_installed("curl")
     with_labels_cache({
-        sce <- singlet_load("GSE286650")
+        sce <- singlet_load("GSM4728858")  # GSE286650, used before, is no longer in the atlas
         cd <- sce$cells
         expect_true(all(c("cell_type", "cell_type_ontology_term_id", "sex_chrom", "ancestry_hancestro", "called", "called_ed",
                           "geo_cell_type") %in% names(cd)))

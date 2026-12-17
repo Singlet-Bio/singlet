@@ -53,7 +53,7 @@ d <- singlet_load(c("GSE138867", "GSE146974"))
 
 # Per-cell labels are in the cell table (?singlet_labels); GEO sample fields are geo_*
 table(d$cells$cell_type, d$cells$sex_chrom)
-heart <- singlet_cells("GSE286650", cell_type == "cardiac muscle cell" & called_ed)
+deep <- singlet_cells("GSE156310", called_ed & n_umi_exon > 5000, samples = "GSM4728858")
 
 # The samples of a study and their metadata, without counts
 singlet_samples("GSE138867")

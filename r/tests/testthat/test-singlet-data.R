@@ -105,6 +105,10 @@ test_that("a request-rate ceiling spaces requests and is off by default", {
     withr::local_envvar(SINGLET_MAX_REQUESTS_PER_MINUTE = "")
     withr::local_options(singlet.max_requests_per_minute = 600)  # 0.15 s apart
     expect_equal(singlet:::.singlet_rate_limit(), 600)
+    expect_false(singlet:::.singlet_throttle("http://127.0.0.1:8123/s1/m/GSE1.json"))  # a local server is not paced
+    expect_true(singlet:::.singlet_local_url("http://localhost/s1"))
+    expect_false(singlet:::.singlet_local_url("https://data.singlet.bio/s1"))
+    expect_false(singlet:::.singlet_local_url("http://localhost.example.com/s1"))
     t0 <- Sys.time()
     for (i in 1:3) singlet:::.singlet_throttle()
     expect_gte(as.numeric(difftime(Sys.time(), t0, units = "secs")), 0.2)

@@ -209,6 +209,25 @@ test_that("download() mirrors a study and load() then reads the local copy", {
     })
 })
 
+test_that("download() writes every pack, also those already loaded this session", {
+    root <- skip_if_no_s1()
+    with_s1_cache({
+        withr::local_envvar(SINGLET_DATA_BASE = root)
+        suppressWarnings(load(GSE))  # the packs are now in memory
+        other <- tempfile("singlet_dl_")
+        mp <- download(GSE, cache_dir = other)
+        ref <- file.path(dirname(dirname(mp)), "ref")
+        want <- sub("\\.pack$", "", list.files(file.path(root, "s1", "ref"), pattern = "\\.pack$"))
+        expect_setequal(sub("\\.pack$", "", list.files(ref, pattern = "\\.pack$")), want)
+        expect_true(file.exists(file.path(ref, "index.json")))
+        # a fresh session reads the copy without the source
+        singlet:::.s1_clear_memory()
+        withr::local_envvar(SINGLET_DATA_BASE = tempfile("nowhere_"))
+        d <- suppressWarnings(load(mp, cache_dir = other))
+        expect_equal(ncol(d), 40L + 25L)
+    })
+})
+
 test_that("ranged HTTP reads work against a server that honours Range", {
     skip_if_no_s1()
     url <- Sys.getenv("SINGLET_S1_TEST_URL")
