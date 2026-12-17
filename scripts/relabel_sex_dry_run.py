@@ -186,7 +186,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     if a.resume and a.out and Path(a.out).exists():
         with open(a.out, newline="", encoding="utf-8") as fh:
             done = {r["gsm"] for r in csv.DictReader(fh) if r.get("gsm")}
-        pairs = [(g, m) for g, m in pairs if m not in done]
+        pairs = [p for p in pairs if p[1] not in done]
         print(f"resuming: {len(done)} samples already done, {len(pairs)} to go", file=sys.stderr)
     if a.limit:
         pairs = pairs[: a.limit]
