@@ -76,9 +76,7 @@ OWN = np.array([False, True, False, True])
 
 
 def _layout(link, transport, cache, **kw):
-    return SP.sample_layout(
-        GSM, link, BARCODES, GRID, OWN, {"schema": "s"}, transport, cache, **kw
-    )
+    return SP.sample_layout(GSM, link, BARCODES, GRID, OWN, {"schema": "s"}, transport, cache, **kw)
 
 
 # ----------------------------------------------------------------------------------------------------------- matching
@@ -143,7 +141,11 @@ def test_grid_only_sample():
 
 def test_images_not_loaded_without_positions(served):
     tr, link, cache = served
-    link = {**link, "positions": "grid", "files": {k: v for k, v in link["files"].items() if k != "tissue_positions"}}
+    link = {
+        **link,
+        "positions": "grid",
+        "files": {k: v for k, v in link["files"].items() if k != "tissue_positions"},
+    }
     link["note"] = "GEO has no positions"
     lo = _layout(link, tr, cache)
     np.testing.assert_array_equal(lo["xy"], GRID)
@@ -204,7 +206,9 @@ def test_parse_positions_matches_by_barcode_when_rows_outnumber_cells():
         "barcode\tspot\tarray_row\tarray_col\tin_tissue\n"
         "AAA\tAAA\t0\t0\t1\nCCC\tCCC\t1\t3\t0\nGGG\tGGG\t2\t4\t1\n"
     ).encode()
-    out = client._parse_positions("GSMX", tsv, np.array(["GGG", "AAA", "TTT"], dtype=object), 3, np.arange(3))
+    out = client._parse_positions(
+        "GSMX", tsv, np.array(["GGG", "AAA", "TTT"], dtype=object), 3, np.arange(3)
+    )
     np.testing.assert_array_equal(out["array_row"][:2], [2, 0])
     assert np.isnan(out["array_row"][2])
     assert out["in_tissue"].tolist() == [True, True, False]

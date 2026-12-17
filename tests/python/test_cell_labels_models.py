@@ -259,6 +259,9 @@ def test_unknown_tissue_keeps_compartments_but_no_tissue_bound_leaf():
         ):
             assert nid not in ok, (tissue, nid)
         assert {"t_cell", "monocyte", "fibroblast", "lymphatic_endothelial", "neuron"} <= ok
+        # types found across many organs are not tissue-bound
+        assert {"plasma_cell", "cd8_trm", "ilc1"} <= ok
+        assert not {"kupffer_cell", "microglia", "hofbauer_cell"} & ok
     assert "caf" in G.allowed_nodes(nodes, "", "tumor")  # what the text does say still counts
     assert "alveolar_macrophage" in G.allowed_nodes(nodes, "lung")
 

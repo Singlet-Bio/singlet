@@ -351,14 +351,22 @@ def _groups(node: dict) -> Optional[Set[str]]:
     return ng
 
 
+# A node confined to at most this many organ groups, and to fewer than its parent, is tissue-specific.
+MAX_SPECIFIC_GROUPS = 3
+
+
 def tissue_specific(node: dict, byid: Dict[str, dict]) -> bool:
-    """True when a node is confined to fewer tissues than its parent: a specialisation of the parent to particular organs
-    (decidual macrophage under macrophage, airway smooth muscle under smooth muscle). Compartments are never tissue-specific in
-    this sense (a neuron or a myocyte can be sampled from any dissection), nor are circulating immune nodes."""
+    """True when a node is a specialisation of its parent to a few organs: confined to fewer tissues than the parent and to at
+    most ``MAX_SPECIFIC_GROUPS`` organ groups (decidual macrophage under macrophage, airway smooth muscle under smooth muscle,
+    Kupffer cells, microglia). Compartments are never tissue-specific in this sense (a neuron or a myocyte can be sampled from
+    any dissection), nor are circulating immune nodes or types found across many organs (plasma cells, resident memory T
+    cells)."""
     if node["parent"] == "root":
         return False
     ng = _groups(node)
     if ng is None or ("blood" in ng and node.get("_compartment") == "immune"):
+        return False
+    if len(ng - {"embryo", "tumor"}) > MAX_SPECIFIC_GROUPS:
         return False
     pg = _groups(byid[node["parent"]])
     return pg is None or not pg <= ng
