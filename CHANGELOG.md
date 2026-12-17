@@ -34,7 +34,8 @@ lines, GEO's stated donor sex) as small fixtures of per-cell UMI, XIST and chrY 
 `tests/python/test_sex_truth_panel.py` re-runs the labeller on them offline in CI and fails when accuracy or coverage falls
 below the recorded baseline, on studies held out from the threshold fitting as well as overall. `scripts/sex_truth_panel.py`
 builds the fixtures, fits the thresholds and prints the report; `scripts/relabel_sex_dry_run.py` lists which published samples
-and cells a relabel would change, without writing anything.
+and cells a relabel would change, without writing anything, and `docs/relabel-sex-plan.md` stages the relabel of published
+samples, with its measured cost and the surfaces it has to keep in step. Nothing is relabelled by this change.
 
 **Compatibility.** The label table is unchanged (schema 2): a no call is a null `sex_chrom` / `sex_score`, which the format has
 always allowed and the atlas already shows as `unknown`. `ambiguous` keeps its meaning. `singlet-annotate` is 0.3.0, and

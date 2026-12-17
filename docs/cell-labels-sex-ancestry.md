@@ -154,3 +154,8 @@ reads — but only where such a sidecar exists.
 
 `scripts/relabel_sex_dry_run.py` reports, per sample, the published call, the call the current model makes from the same
 matrices, and how many cells would change. It only reads; it writes nothing to the store.
+
+One caveat worth knowing before planning one: the labels live in two places. The `cells` member of each sample object carries
+`sex_chrom` and `sex_score`, and that is what the loaders return; the sidecar is what the atlas cell index and the API answer
+from. Rewriting only the sidecar makes the two disagree. `relabel-sex-plan.md` works through the consequences, the staging and
+the cost.
