@@ -1,0 +1,49 @@
+Package: BiocSinglet
+Title: Bioconductor Objects from the Singlet Single-Cell RNA-Seq Atlas
+Version: 0.99.0
+Authors@R:
+    person("Zach", "DeBruine", email = "zacharydebruine@gmail.com",
+           role = c("aut", "cre"))
+Description: Loads studies, samples and cells of the Singlet atlas
+    (https://singlet.bio) as SingleCellExperiment objects, and Visium samples
+    as SpatialExperiment objects with the authors' slide images. The atlas
+    holds public single-cell RNA-seq studies from the Gene Expression Omnibus,
+    reprocessed from raw reads with one pipeline, with per-cell labels (cell
+    type, chromosomal sex, genetic ancestry), quality-control metrics and
+    curated GEO sample metadata. Data are read by the CRAN package singlet,
+    which fetches only the parts of each sample that a request needs; this
+    package puts them in Bioconductor containers and keeps downloads in a
+    BiocFileCache. One cell type can be gathered across many studies into a
+    single object, with the metadata needed to compare them.
+License: MIT + file LICENSE
+Encoding: UTF-8
+Depends:
+    R (>= 4.6.0),
+    SingleCellExperiment
+Imports:
+    singlet (>= 2.0.0),
+    SummarizedExperiment,
+    S4Vectors,
+    BiocFileCache,
+    methods,
+    utils,
+    tools,
+    stats
+Suggests:
+    Matrix,
+    SpatialExperiment,
+    magick,
+    curl,
+    testthat (>= 3.0.0),
+    withr,
+    png,
+    knitr,
+    rmarkdown,
+    BiocStyle
+VignetteBuilder: knitr
+biocViews: Software, SingleCell, RNASeq, Transcriptomics, GeneExpression,
+    DataImport, Spatial, Sequencing, Infrastructure
+URL: https://singlet.bio, https://github.com/Singlet-Bio/BiocSinglet
+BugReports: https://github.com/Singlet-Bio/BiocSinglet/issues
+Config/testthat/edition: 3
+Config/roxygen2/version: 8.1.2

@@ -1,0 +1,184 @@
+---
+title: "One cell type across GEO studies with BiocSinglet"
+author: "Zach DeBruine"
+date: "`r Sys.Date()`"
+output: BiocStyle::html_document
+vignette: >
+  %\VignetteIndexEntry{One cell type across GEO studies with BiocSinglet}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+# The live chunks need singlet.bio; without it the vignette still builds
+# and shows the code. BIOCSINGLET_OFFLINE=true does the same (the package's
+# continuous integration sets it on all but one platform, to keep the load
+# on singlet.bio low).
+online <- !identical(Sys.getenv("BIOCSINGLET_OFFLINE"), "true") &&
+    curl::has_internet() &&
+    !inherits(try(curl::curl_fetch_memory("https://singlet.bio"),
+        silent = TRUE), "try-error")
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = online)
+```
+
+# Introduction
+
+[Singlet](https://singlet.bio) is an open atlas of public single-cell
+RNA-seq: 10x Genomics studies from the Gene Expression Omnibus (GEO),
+realigned from the raw reads with one pipeline, so that counts, cell calls
+and quality metrics mean the same thing in every study. Each cell has a
+cell-type call (Cell Ontology), its chromosomal sex and, for human donors,
+its genetic ancestry; each sample carries its GEO metadata in a curated
+form (tissue, disease, donor, perturbation, ...).
+
+Two R packages read the atlas:
+
+- **singlet** (CRAN) is the client: it finds studies, samples and cells,
+  reads metadata, and reads the atlas's `.s1` sample objects into sparse
+  matrices and data frames. Only the parts of a sample object that a
+  request needs are fetched, with HTTP range requests.
+- **BiocSinglet** (this package) returns the same data as
+  `SingleCellExperiment` and `SpatialExperiment` objects and keeps
+  downloads in a `BiocFileCache`. It adds no reader of its own.
+
+This vignette gathers one cell type, B cells from human blood, from several
+GEO studies into one `SingleCellExperiment`, with the metadata needed to
+compare them.
+
+# Installation
+
+```{r install, eval = FALSE}
+if (!requireNamespace("BiocManager", quietly = TRUE))
+    install.packages("BiocManager")
+BiocManager::install("BiocSinglet")
+```
+
+```{r load, eval = TRUE, message = FALSE}
+library(BiocSinglet)
+```
+
+singlet.bio asks clients to pace themselves. This option, honoured by every
+request the packages make, keeps this vignette at 10 requests a minute or
+fewer:
+
+```{r pace, eval = TRUE}
+options(singlet.max_requests_per_minute = 10)
+```
+
+# Find the cells
+
+`singlet::singlet_search_cells()` counts the cells that match a set of
+filters, and which studies and samples hold them, without downloading any
+counts. `singlet::singlet_cell_fields()` lists the fields.
+
+```{r search}
+bcells <- list(cell_type = "B cell", organism = "Homo sapiens",
+    tissue = "blood")
+hits <- singlet::singlet_search_cells(bcells, limit = 10)
+hits$totals[c("cells", "samples", "studies")]
+head(hits$studies)
+```
+
+We take a hundred B cells from each of three of these studies.
+`singlet::singlet_cells_slice()` pages through the matching cells and
+returns, for each sample, the matrix columns that hold them; the `study`
+filter keeps each slice to one study.
+
+```{r slice}
+studies <- head(hits$studies$gse_id, 3)
+slices <- lapply(studies, function(gse) {
+    singlet::singlet_cells_slice(c(bcells, study = gse), max_cells = 100)
+})
+cells <- unlist(lapply(slices, `[[`, "cells"), recursive = FALSE)
+gse <- unlist(lapply(slices, `[[`, "gse"))
+length(cells)
+```
+
+# Load them as one SingleCellExperiment
+
+`gatherSCE()` fetches only the parts of each sample object that hold these
+cells and puts them on the atlas's shared gene axis. Cell types are called
+on a hierarchy of the Cell Ontology; `cell_type_level = 3` reports them at
+the level of "B cell" rather than its parent lineage ("lymphocyte", the
+default level 2).
+
+```{r gather}
+sce <- gatherSCE(cells, gse = gse, cell_type_level = 3)
+sce
+```
+
+`counts` holds spliced plus unspliced UMIs. The `modalities` argument adds
+the `spliced` and `unspliced` layers as assays and other modalities
+(splice junctions, V(D)J, ...) as `altExps`. The genes are Ensembl gene ids,
+with symbols in `rowData`:
+
+```{r rowdata}
+head(rowData(sce))
+```
+
+# The metadata
+
+Each row of `colData` is a cell. The first columns are the cell's own
+calls (cell type and its score, sex, ancestry, QC); then come the GEO sample
+metadata and the curated sample facts, repeated for each cell of a sample.
+
+```{r coldata}
+dim(colData(sce))
+head(colnames(colData(sce)), 30)
+```
+
+Every cell carries its study and sample:
+
+```{r per-study}
+table(study = gse[sce$gsm_id], cell_type = sce$cell_type)
+```
+
+and the sample facts make the studies comparable, for example by donor sex
+and disease:
+
+```{r facts}
+facts <- intersect(c("donor_sex", "disease", "donor_status", "sex"),
+    colnames(colData(sce)))
+lapply(colData(sce)[facts], function(x) table(x, useNA = "ifany"))
+```
+
+The samples themselves, with their sequencing depth, size and modalities,
+come from the study manifests, without counts:
+
+```{r samples}
+smp <- singletSamples(studies[1])
+smp[, c("gsm_id", "n_cells", "median_umi", "modalities")]
+```
+
+# A first look across studies
+
+Library size and a B-cell marker per study:
+
+```{r markers}
+sce$total_umi <- colSums(counts(sce))
+ms4a1 <- which(rowData(sce)$gene_name == "MS4A1")
+cpm <- counts(sce)[ms4a1, ] / sce$total_umi * 1e6
+aggregate(cbind(total_umi = sce$total_umi, MS4A1_cpm = cpm),
+    by = list(study = gse[sce$gsm_id]), FUN = median)
+```
+
+From here the object goes into any Bioconductor workflow, for example
+`scuttle::logNormCounts()` and `batchelor::fastMNN()` with `batch` set to
+the study.
+
+# Other entry points
+
+- `loadSCE("GSE...")` loads whole studies or samples; `loadSPE()` loads
+  Visium samples as a `SpatialExperiment` with the authors' slide images.
+- `cellsSCE("GSE...", cell_type == "B cell")` takes the cells of one study
+  that meet a condition on the cell table.
+- `fetchCellsSCE(list(...), maxCells = )` takes the first cells that match
+  a search, wherever they are.
+- `downloadStudy()` keeps a study for offline use, in the cache that
+  `singletCache()` returns.
+
+# Session information
+
+```{r session, eval = TRUE}
+sessionInfo()
+```
