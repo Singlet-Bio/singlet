@@ -34,6 +34,12 @@ How much of this is structural rather than lucky:
   falls below the 1.1 floor and chrY reaches 1.0 — a narrow band, and empty in 781 measured samples. Gate 3 below exists to
   catch it rather than to assume it away.
 - **Gains come only from `ambiguous`**, never from a sample version 2 called male or female.
+- **At the level of individual cells a few do flip, in mixed samples.** The first 45 samples of the Stage 0 run contain one such
+  sample, GSM4224435: a cell-line sample carrying both sexes (341 female cells and 470 male under version 2, at 92,000 UMIs a
+  cell), whose three groups get three different reasons. Its sample-level call goes from `ambiguous` to none, 932 of its 1,639
+  cells lose a call, and **6 cells change from one sex to the other** because version 3 calls them from their own evidence
+  rather than from the group. So "no flips" is a statement about sample-level calls; per-cell flips exist, they are rare, and
+  they are confined to samples that are genuinely a mixture.
 
 Projected from those 393 samples by sample kind (the `cell_line`, `stem_cell` and `unstated` strata rest on one measured sample
 each, so treat their share as weak):
@@ -47,6 +53,10 @@ each, so treat their share as weak):
 
 The dry run's 393 samples produced no gained calls, so the projection has no row for them; the panel's single gain says the true
 rate is small but not zero. Stage 0 settles it.
+
+Stage 0 is under way and will not finish against the public host; the figures above stand until it does. Note when reading its
+partial output that the ordering below puts the kinds most likely to change first, so the share of changed samples early in the
+run is far above the atlas-wide rate by construction and must not be read as an estimate of it.
 
 ## The thing that makes this harder than it looks
 
@@ -161,10 +171,11 @@ Each gate runs before the next stage starts, and the fixtures make the first two
 1. `pytest tests/python/test_sex_truth_panel.py` passes at the pinned baseline (it does today).
 2. The 388 truth-panel samples, relabelled through the real path, give the same calls as the fixtures. Any difference means the
    production path and the measured path disagree, which invalidates every number in the PR.
-3. Stage 0's change list contains **no male↔female flip**, and every gained call comes from a sample version 2 called
-   `ambiguous`. A male→female flip is structurally impossible, so one would mean a bug rather than a surprise; a female→male
-   flip is possible in a narrow band and was not seen in 781 samples, so one or two would not invalidate the plan but each needs
-   reading individually before the stage proceeds.
+3. Stage 0's change list contains **no sample-level male↔female flip**, and every gained call comes from a sample version 2
+   called `ambiguous`. A male→female flip is structurally impossible, so one would mean a bug rather than a surprise; a
+   female→male flip is possible in a narrow band and was not seen in 781 samples, so one or two would not invalidate the plan
+   but each needs reading individually before the stage proceeds. `cells_flipping_sex` is expected to be non-zero and small,
+   and every sample carrying it should be a mixture; one that is not is worth reading before proceeding.
 4. After Stage 1, for a sample of studies: the cube's per-cell sex codes match the new sidecars, and the counts of called and
    null cells match Stage 0's prediction for those samples.
 5. Spot-check the samples the review named — HeLa, T-47D, MCF-7, MDA-MB-231, WA09, K-562, A-549 — on both surfaces. K-562
