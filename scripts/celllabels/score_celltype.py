@@ -9,8 +9,9 @@ Two kinds of truth:
   cell of the sample takes the sample's term. Sorting is never pure, so read ``cross_compartment`` (an endothelial call in
   sorted T cells) as the unambiguous error and the finer metrics as upper bounds on the error.
 
-Calls are one directory per method (``--calls name=dir``), holding ``<GSM>.parquet`` with ``barcode`` and either ``node``
-(guide node id) or ``cl`` (CL id). ``label`` writes such a directory with the current code:
+Calls are one directory per method (``--calls name=dir``), holding ``<GSM>.parquet`` with ``barcode`` and ``cl`` (CL id) and,
+optionally, ``node`` (guide node id). Calls are placed on the tree by their CL id, the label users see (a node whose CL id is
+its parent's, such as a macrophage state published as "macrophage", counts as that parent); ``--by node`` scores the nodes. ``label`` writes such a directory with the current code:
 
     python scripts/celllabels/score_celltype.py label --base MIRROR --out calls/fixed GSE162086:GSM4932917 ...
     python scripts/celllabels/score_celltype.py score --truth cells.parquet --calls shipped=calls/main fixed=calls/fixed
@@ -47,7 +48,8 @@ DEPTHS = 4
 
 
 class Scorer:
-    def __init__(self) -> None:
+    def __init__(self, by: str = "cl") -> None:
+        self.by = by
         # the whole tree: every organ named, so a call or truth anywhere maps to its node
         words = " ; ".join(w for ws in G.TISSUE_GROUPS.values() for w in ws)
         self.g = G.Guide([], species="human", tissue=words)
@@ -62,7 +64,8 @@ class Scorer:
         if not p.exists():
             return None
         x = pd.read_parquet(p)
-        if "node" in x:  # a node outside this tree (another species' node) is placed by its CL id
+        if self.by == "node" and "node" in x:
+            # a node outside this tree (another species' node) is placed by its CL id
             nodes = [
                 self.idx[n] if n in self.idx else self.cl_node(c)
                 for n, c in zip(x["node"], x.get("cl", [None] * len(x)))
@@ -112,7 +115,7 @@ def summarize(per_study: Dict[str, dict], B: int = 2000) -> dict:
 
 
 def score(args) -> None:
-    sc = Scorer()
+    sc = Scorer(args.by)
     methods = dict(c.split("=", 1) for c in args.calls)
     groups: List[tuple] = []
     if args.truth:
@@ -201,6 +204,12 @@ def main(argv=None) -> None:
     src.add_argument("--population", help="population truth TSV: gse, gsm, truth_cl")
     a.add_argument("--calls", nargs="+", required=True, help="name=dir of <GSM>.parquet")
     a.add_argument("--out", default="celltype_scores.json")
+    a.add_argument(
+        "--by",
+        choices=("cl", "node"),
+        default="cl",
+        help="place each call by its published CL id (default) or by its guide node",
+    )
     b = sub.add_parser("label")
     b.add_argument("--base", required=True, help="local mirror of s1/")
     b.add_argument("--out", required=True)
