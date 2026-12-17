@@ -173,7 +173,9 @@ singlet goes first.
 ## Submission guide: BiocSinglet to Bioconductor
 
 1. Wait until singlet is on CRAN (step 7 above), then raise `singlet (>= 2.0.0)` in `bioc/BiocSinglet/DESCRIPTION` if a
-   later version was accepted.
+   later version was accepted, and raise `R (>= 4.6.0)` to the R version of Bioconductor devel at that time (4.7.0 for
+   Bioconductor 3.25; BiocCheck on devel notes it). It stays at 4.6.0 until then so that the r-universe builds on current
+   R.
 2. Create an empty public repository, e.g. **`Singlet-Bio/BiocSinglet`**, with default branch `devel`.
 3. Export the package with its history:
 
