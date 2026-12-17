@@ -36,6 +36,7 @@ MIN_SCORE = 0.02
 MIN_MARGIN = 0.01
 TEMPERATURE = 0.05
 MIN_GENES = 100  # cells detecting fewer genes get no call
+LIFT_FLOOR = MIN_SCORE  # look-ahead lifts a parent only where its own score is at least -LIFT_FLOOR
 
 
 # --------------------------------------------------------------------------------------------------------------- signals
@@ -149,15 +150,24 @@ def overcluster(
 
 # --------------------------------------------------------------------------------------------------------------- gating
 def lookahead(
-    guide: Guide, scores: np.ndarray, beta: float = BETA, max_depth: int = 2
+    guide: Guide,
+    scores: np.ndarray,
+    beta: float = BETA,
+    max_depth: int = 2,
+    floor: float = LIFT_FLOOR,
 ) -> np.ndarray:
     """``eff[j] = max(s[j], beta * max over children eff[c])`` bottom-up for nodes at depth 1..max_depth, so a heterogeneous parent
-    (e.g. haematopoietic cells, which include PTPRC-negative erythroid cells) wins when one of its children clearly does."""
+    (e.g. haematopoietic cells, which include PTPRC-negative erythroid cells) wins when one of its children clearly does.
+
+    The lift only reaches a cell whose own score for the parent is at least ``-floor``: a parent its negative markers contradict
+    (endothelial for a PTPRC-positive cell) keeps its own score, so a child cannot carry a cell into a compartment the
+    compartment's own markers rule out."""
     eff = scores.copy()
     for j in reversed(guide._topo()):
         ch = guide.gateable(j)
         if ch and 0 < guide.depth[j] <= max_depth:
-            eff[:, j] = np.maximum(eff[:, j], beta * eff[:, ch].max(1))
+            lift = np.where(scores[:, j] >= -floor, beta * eff[:, ch].max(1), -np.inf)
+            eff[:, j] = np.maximum(eff[:, j], lift)
     return eff
 
 

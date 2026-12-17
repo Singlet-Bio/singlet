@@ -16,7 +16,10 @@ from singlet.celllabels import sex as SX
 
 def test_guide_compiles_for_both_species():
     for sp in ("human", "mouse"):
-        g = G.Guide(["CD3E", "Cd3e", "MS4A1", "Ms4a1"], species=sp)
+        # every node is allowed in some tissue; compile the union of a few to see the whole tree
+        g = G.Guide(
+            ["CD3E", "Cd3e", "MS4A1", "Ms4a1"], species=sp, tissue="lung ; brain ; skin ; gut"
+        )
         assert g.ids[0] == "root" and g.cl[0] == "CL:0000000"
         assert len(g.nodes) > 200
         assert (g.depth[1:] >= 1).all()
