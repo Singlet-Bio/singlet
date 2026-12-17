@@ -92,9 +92,14 @@ def relabel_one(gse: str, gsm: str, sample_type: str = "") -> dict:
     genes = [str(g) for g in a.var["gene_name"]]
     donor = None
     if "don_donor_id" in a.obs and a.obs["don_donor_id"].notna().any():
+        # A donor id is one that starts with "donor" (singlet.celllabels.io uses the same rule); anything else is a sentinel
+        # such as a doublet or unassigned call. Filter first and only then ask whether the sample really has several donors:
+        # testing the raw ids instead treats a sample whose ids are all sentinels as one where no cell has a donor, which
+        # gives it no group call at all and reports every cell as losing one.
         ids = a.obs["don_donor_id"].astype(str).to_numpy()
-        if len({x for x in ids if x and x != "nan"}) > 1:
-            donor = [x if x.startswith("donor") else "" for x in ids]
+        named = [x if x.startswith("donor") else "" for x in ids]
+        if len({x for x in named if x}) > 1:
+            donor = named
     r = SX.call_sex(a.X, genes, species="human", groups=donor, sample_type=sample_type)
     old = a.obs.get("sex_chrom")
     old = (
