@@ -209,3 +209,10 @@ reason to sequence them rather than combine them.
 4. **Whether the 15 known record conflicts are corrected upstream** before the relabel, so they stop being counted as labeller
    error.
 5. **Who runs Stage 0**, since at the public rate cap it is about 92 hours and operator-side it is a few hours.
+
+## Sample types the run needs
+
+The cell-line XIST floor (0.4 per 10,000 UMIs, against 1.1 in general) applies only when the labeller is told a sample is a cell
+line. Each line of the Stage 0 list is therefore `GSE GSM cell line` for a non-pluripotent line and `GSE GSM` otherwise;
+`sample_type` in `scripts/label_accuracy.py` derives the type. Without it K-562 and other female lines with weak XIST lose a
+correct call and gate 5 fails. The projections above used the general floor, so they overstate the calls lost on cell lines.

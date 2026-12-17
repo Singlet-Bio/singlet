@@ -16,6 +16,9 @@ cells would change. It only reads; nothing is written to the store and no label 
     python scripts/relabel_sex_dry_run.py --samples GSM123,GSM456 --out /tmp/relabel.csv
     python scripts/relabel_sex_dry_run.py --from-file samples.txt --limit 50 --rate 10
 
+A line of ``--from-file`` is ``GSM``, ``GSE GSM`` or ``GSE GSM cell line``: the last form marks a (non-pluripotent) cell line,
+which the model judges with its cell-line XIST floor.
+
 ``--rate`` caps requests per minute against data.singlet.bio (default 10). Expect roughly one request and a few seconds per
 small sample; a 10 GB sample object is read in the chunk runs that hold the selected cells, so the cost is proportional to the
 sample, not to the atlas.
@@ -79,7 +82,7 @@ def _parent_gse(gsm: str) -> Optional[str]:
     return _resolve_gsm_to_gse(gsm)
 
 
-def relabel_one(gse: str, gsm: str) -> dict:
+def relabel_one(gse: str, gsm: str, sample_type: str = "") -> dict:
     """Published labels against the current model's labels for one sample. Reads only."""
     from singlet.celllabels import sex as SX
     from singlet.s1 import client as C
@@ -92,7 +95,7 @@ def relabel_one(gse: str, gsm: str) -> dict:
         ids = a.obs["don_donor_id"].astype(str).to_numpy()
         if len({x for x in ids if x and x != "nan"}) > 1:
             donor = [x if x.startswith("donor") else "" for x in ids]
-    r = SX.call_sex(a.X, genes, species="human", groups=donor)
+    r = SX.call_sex(a.X, genes, species="human", groups=donor, sample_type=sample_type)
     old = a.obs.get("sex_chrom")
     old = (
         np.array(["" if x is None else str(x) for x in old], dtype=object)
@@ -166,23 +169,24 @@ def main(argv: Optional[List[str]] = None) -> None:
     )
     a = ap.parse_args(argv)
 
-    pairs: List[Tuple[Optional[str], str]] = []
+    pairs: List[Tuple[Optional[str], str, str]] = []
     if a.samples:
-        pairs += [(None, s.strip().upper()) for s in a.samples.split(",") if s.strip()]
+        pairs += [(None, s.strip().upper(), "") for s in a.samples.split(",") if s.strip()]
     if a.from_file:
         for line in Path(a.from_file).read_text(encoding="utf-8").split("\n"):
-            parts = line.split()
-            if len(parts) == 2:
-                pairs.append((parts[0].upper(), parts[1].upper()))
-            elif len(parts) == 1 and parts[0]:
-                pairs.append((None, parts[0].upper()))
+            parts = line.split(None, 2)
+            if len(parts) >= 2:
+                kind = parts[2].strip() if len(parts) == 3 else ""
+                pairs.append((parts[0].upper(), parts[1].upper(), kind))
+            elif parts:
+                pairs.append((None, parts[0].upper(), ""))
     if not pairs:
         raise SystemExit("give --samples or --from-file")
     done: set = set()
     if a.resume and a.out and Path(a.out).exists():
         with open(a.out, newline="", encoding="utf-8") as fh:
             done = {r["gsm"] for r in csv.DictReader(fh) if r.get("gsm")}
-        pairs = [(g, m) for g, m in pairs if m not in done]
+        pairs = [p for p in pairs if p[1] not in done]
         print(f"resuming: {len(done)} samples already done, {len(pairs)} to go", file=sys.stderr)
     if a.limit:
         pairs = pairs[: a.limit]
@@ -204,14 +208,14 @@ def main(argv: Optional[List[str]] = None) -> None:
         samples=0, failed=0, cells=0, changed=0, lost=0, gained=0, flipped=0
     )
     reasons: Dict[str, int] = {}
-    for gse, gsm in pairs:
+    for gse, gsm, sample_type in pairs:
         gse = gse or _parent_gse(gsm)
         if not gse:
             print(f"{gsm}: no parent study", file=sys.stderr)
             totals["failed"] += 1
             continue
         try:
-            r = relabel_one(gse, gsm)
+            r = relabel_one(gse, gsm, sample_type)
         except Exception as e:  # a sample that cannot be read is reported, not fatal
             print(f"{gsm}: {e!r}", file=sys.stderr)
             totals["failed"] += 1
