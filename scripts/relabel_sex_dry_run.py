@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import csv
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -37,18 +38,28 @@ sys.path.insert(0, str(ROOT / "python"))
 
 
 class _Limiter:
+    """At most ``per_minute`` requests, counting every thread.
+
+    The read path fetches a sample's byte ranges from several threads, so the gap has to be held under a lock: without one each
+    thread sleeps against a stale ``last`` and they fire together, which is how a cap gets exceeded in bursts while the average
+    still looks fine."""
+
     def __init__(self, per_minute: float):
         self.gap = 60.0 / max(per_minute, 0.1)
         self.last = 0.0
+        self.n = 0
+        self._lock = threading.Lock()
 
     def wait(self) -> None:
-        now = time.time()
-        if now - self.last < self.gap:
-            time.sleep(self.gap - (now - self.last))
-        self.last = time.time()
+        with self._lock:
+            now = time.time()
+            if now - self.last < self.gap:
+                time.sleep(self.gap - (now - self.last))
+            self.last = time.time()
+            self.n += 1
 
 
-def _install_limiter(per_minute: float) -> None:
+def _install_limiter(per_minute: float) -> "_Limiter":
     from singlet.s1 import transport as T
 
     lim = _Limiter(per_minute)
@@ -59,6 +70,7 @@ def _install_limiter(per_minute: float) -> None:
         return original(self, key, rng, **kw)
 
     T.HttpTransport.get = get
+    return lim
 
 
 def _parent_gse(gsm: str) -> Optional[str]:
@@ -147,6 +159,11 @@ def main(argv: Optional[List[str]] = None) -> None:
         "--rate", type=float, default=10.0, help="requests per minute against the data host"
     )
     ap.add_argument("--out", help="CSV to write (default: stdout summary only)")
+    ap.add_argument(
+        "--resume",
+        action="store_true",
+        help="append to --out and skip the samples already in it (for a run spread over several sittings)",
+    )
     a = ap.parse_args(argv)
 
     pairs: List[Tuple[Optional[str], str]] = []
@@ -161,10 +178,27 @@ def main(argv: Optional[List[str]] = None) -> None:
                 pairs.append((None, parts[0].upper()))
     if not pairs:
         raise SystemExit("give --samples or --from-file")
+    done: set = set()
+    if a.resume and a.out and Path(a.out).exists():
+        with open(a.out, newline="", encoding="utf-8") as fh:
+            done = {r["gsm"] for r in csv.DictReader(fh) if r.get("gsm")}
+        pairs = [(g, m) for g, m in pairs if m not in done]
+        print(f"resuming: {len(done)} samples already done, {len(pairs)} to go", file=sys.stderr)
     if a.limit:
         pairs = pairs[: a.limit]
-    _install_limiter(a.rate)
+    limiter = _install_limiter(a.rate)
 
+    # The CSV is written as the run goes, not at the end: a long run that is interrupted keeps what it has measured.
+    fh_out = w = None
+    if a.out:
+        fresh = not (a.resume and done)
+        fh_out = open(a.out, "w" if fresh else "a", newline="", encoding="utf-8")
+        w = csv.DictWriter(fh_out, fieldnames=list(FIELDS))
+        if fresh:
+            w.writeheader()
+            fh_out.flush()
+
+    started = time.time()
     out_rows: List[dict] = []
     totals: Dict[str, int] = dict(
         samples=0, failed=0, cells=0, changed=0, lost=0, gained=0, flipped=0
@@ -190,18 +224,23 @@ def main(argv: Optional[List[str]] = None) -> None:
         totals["lost"] += r["cells_losing_a_call"]
         totals["gained"] += r["cells_gaining_a_call"]
         totals["flipped"] += r["cells_flipping_sex"]
-        out_rows.append({**{k: r[k] for k in FIELDS if k != "reason"}, "reason": reason})
+        row = {**{k: r[k] for k in FIELDS if k != "reason"}, "reason": reason}
+        out_rows.append(row)
+        if w is not None:
+            w.writerow(row)
+            fh_out.flush()
         print(
             f"{r['gsm']}\t{r['published']} -> {r['proposed']}\t{r['cells_changed']}/{r['cells']} cells\t{reason}",
             flush=True,
         )
-    if a.out:
-        with open(a.out, "w", newline="", encoding="utf-8") as fh:
-            w = csv.DictWriter(fh, fieldnames=list(FIELDS))
-            w.writeheader()
-            w.writerows(out_rows)
+    if fh_out is not None:
+        fh_out.close()
         print(f"\nwrote {a.out}")
-    print("\n== dry run, nothing written ==")
+    elapsed = max(time.time() - started, 1e-9)
+    print(
+        f"\n{limiter.n} requests in {elapsed / 60:.1f} min = {limiter.n / (elapsed / 60):.2f}/min (cap {a.rate:g}/min)"
+    )
+    print("== dry run, nothing written ==")
     print(
         "samples {samples} (failed {failed}), cells {cells}: {changed} would change "
         "({lost} lose a call, {gained} gain one, {flipped} flip sex)".format(**totals)

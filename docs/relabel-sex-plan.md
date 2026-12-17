@@ -82,11 +82,24 @@ python scripts/relabel_sex_dry_run.py --from-file all_samples.txt --out relabel-
 ```
 
 Measured cost, from the 514 samples fetched while building the truth panel: **2.4 range requests and 25.4 MB read per sample**,
-so about **55,000 requests and 579 GB** over the atlas. Against the public host at the 10-requests-a-minute cap that is roughly
-92 hours, which is why Stage 0 should run operator-side against the store directly rather than through `data.singlet.bio`. The
-model itself costs nothing worth measuring — two gene rows summed per cell — so this is entirely an I/O job and parallelises by
-sample. Reading only the XIST and chrY gene rows rather than whole chunk runs would cut the 579 GB substantially; the figure
-above is what the existing script actually does, not a floor.
+so about **55,000 requests and 579 GB** over the atlas. The model itself costs nothing worth measuring — two gene rows summed
+per cell — so this is entirely an I/O job and parallelises by sample. Reading only the XIST and chrY gene rows rather than whole
+chunk runs would cut the 579 GB substantially; the figure above is what the script actually does, not a floor.
+
+Measured throughput against the public host at the 10-requests-a-minute cap: **about 2.2 samples a minute**, so the full
+22,766 is roughly **170 hours**. That is the rate cap talking, not the work: Stage 0 belongs operator-side, against the store
+directly, where it is a few hours spread over as many workers as there are samples to read.
+
+Two things follow for how it is run, both of which the script now does:
+
+- **Write as you go and be resumable.** `--out` is written row by row and `--resume` skips the accessions already in it, so a run
+  can be stopped, moved or restarted without losing what it has measured. A multi-day job that only writes its results at the end
+  is a job that loses them.
+- **Order the samples so a partial run still answers the question.** Sorting by rank-within-kind divided by that kind's measured
+  change rate gives a weighted round robin: the kinds most likely to change are sampled most densely, every kind appears early,
+  and studies are spread rather than taken one at a time. The first 400 samples in that order cover all nine sample kinds,
+  including the three the projection currently rests on one sample each. A run truncated at any point is then a usable estimate
+  rather than a depth-first walk through whichever study sorted first.
 
 Output of the stage: a list of every sample whose call changes, with its measurements and reason, and a count of cells affected.
 
