@@ -59,10 +59,11 @@ answer is saved in \code{gsm_parents.tsv} in the cache directory.
 }
 \examples{
 \donttest{
-if (curl::has_internet() && requireNamespace("SingleCellExperiment", quietly = TRUE)) {
+if (curl::has_internet()) {
   cache <- file.path(tempdir(), "singlet-example")
-  path <- singlet_download("GSE156310", cache_dir = cache)  # local manifest + sample objects
-  sce <- singlet_load(path, cache_dir = cache)              # reads the local copies
+  path <- try(singlet_download("GSE156310", cache_dir = cache))  # local manifest + sample objects
+  # read the local copies
+  if (!inherits(path, "try-error")) d <- singlet_load(path, cache_dir = cache)
 }
 }
 

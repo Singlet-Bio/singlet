@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 #
 # read_cells(): the cells downloaded from singlet.bio's search page (or from
-# the export_cells link) into one SingleCellExperiment or Seurat object.
+# the export_cells link) into one singlet_data or Seurat object.
 #
 # A download is a zip, or the folder it unzips to, holding matrix.mtx.gz
 # (genes x cells), features.tsv.gz, barcodes.tsv.gz, obs.tsv.gz and
@@ -16,21 +16,21 @@
 #' @param path A downloaded zip, the folder it unzipped to, a folder holding
 #'   several downloads (parts and layers), or a character vector of any of
 #'   these.
-#' @param as `"sce"` (default) for a SingleCellExperiment, or `"seurat"` for a
+#' @param as `"data"` (default) for a [singlet_data] object, or `"seurat"` for a
 #'   Seurat object (counts in the RNA assay, other layers as their own assays).
-#' @return A SingleCellExperiment (genes x cells) whose `counts` assay holds
+#'   `BiocSinglet::readCellsSCE()` returns a SingleCellExperiment.
+#' @return A [singlet_data] object (genes x cells) whose `counts` assay holds
 #'   the counts layer (or the first layer downloaded), other layers as further
-#'   assays, each cell's labels in `colData`, a `group` column when the
-#'   download was split into groups, and the manifests in `metadata()`.
+#'   assays, each cell's labels in `$cells`, a `group` column when the
+#'   download was split into groups, and the manifests in `$metadata$singlet_download`.
 #' @examples
 #' \dontrun{
-#' sce <- singlet::read_cells("singlet_cells_1a2b3c.zip")
+#' d <- singlet::read_cells("singlet_cells_1a2b3c.zip")
 #' obj <- singlet::read_cells("downloads/", as = "seurat")
 #' }
 #' @export
-read_cells <- function(path, as = c("sce", "seurat")) {
-    as <- match.arg(as)
-    .require_sce("read_cells()")
+read_cells <- function(path, as = c("data", "seurat")) {
+    as <- .sd_check_as(as[[1L]], c("data", "seurat"), "read_cells()")
     dirs <- .rc_find(path)
     if (!length(dirs)) {
         stop("no singlet.bio cell download found in ", paste(path, collapse = ", "))
@@ -67,21 +67,11 @@ read_cells <- function(path, as = c("sce", "seurat")) {
     obs$group <- .rc_groups(parts, obs)
     if (all(is.na(obs$group))) obs$group <- NULL
 
-    rd <- S4Vectors::DataFrame(gene_id = genes$id, gene_symbol = genes$symbol,
-                               feature_type = genes$type, row.names = genes$id)
-    sce <- SingleCellExperiment::SingleCellExperiment(
-        assays = assays, rowData = rd,
-        colData = S4Vectors::DataFrame(obs, check.names = FALSE))
-    S4Vectors::metadata(sce)$singlet_download <- lapply(parts, `[[`, "manifest")
-
-    if (as == "sce") return(sce)
-    .require_seurat("read_cells(as = \"seurat\")")
-    obj <- .sce_to_seurat(sce)
-    for (a in setdiff(names(assays), "counts")) {
-        obj[[a]] <- Seurat::CreateAssayObject(counts = assays[[a]])
-    }
-    obj@misc$singlet_download <- S4Vectors::metadata(sce)$singlet_download
-    obj
+    rd <- data.frame(gene_id = genes$id, gene_symbol = genes$symbol, feature_type = genes$type, row.names = genes$id,
+                     stringsAsFactors = FALSE)
+    d <- .sd_new(assays, rd, obs, metadata = list(singlet_download = lapply(parts, `[[`, "manifest")))
+    if (as == "data") return(d)
+    .sd_to_seurat(d, "read_cells(as = \"seurat\")")
 }
 
 

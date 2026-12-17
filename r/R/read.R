@@ -1,23 +1,30 @@
 # SPDX-License-Identifier: MIT
 #' singlet: Access the Singlet single-cell atlas from R
 #'
-#' Tools for loading, searching, and analyzing the Singlet single-cell
-#' genomics atlas. Studies are distributed as self-contained `.singlet`
-#' bundles addressed by GEO accession; the package downloads, caches, and
-#' assembles them into \code{SingleCellExperiment} or \code{Seurat} objects.
-#' A natural-language search interface maps free-text descriptions to
-#' matching accessions.
+#' A light client for the Singlet atlas (\url{https://singlet.bio}): public
+#' single-cell RNA-seq studies from the Gene Expression Omnibus, reprocessed
+#' from raw reads with one pipeline. Find studies, samples and cells, read
+#' their metadata, and load count matrices into sparse matrices and data
+#' frames (\code{\link{singlet_data}}), or into Seurat objects when
+#' \pkg{Seurat} is installed. The Bioconductor package \pkg{BiocSinglet}
+#' builds \code{SingleCellExperiment} and \code{SpatialExperiment} objects
+#' on top of this package.
 #'
 #' @section Main entry points:
 #' \describe{
 #'   \item{\code{\link{singlet_load}}}{Load one or more studies (or samples)
-#'     by accession or bundle path into a combined object.}
+#'     by accession or local path into one object.}
+#'   \item{\code{\link{singlet_samples}}}{The samples of a study and their
+#'     metadata, without downloading counts.}
+#'   \item{\code{\link{singlet_cells}}}{The cells of a study that meet a
+#'     condition, fetching only their part of the matrices.}
+#'   \item{\code{\link{singlet_search_cells}}, \code{\link{singlet_fetch_cells}}}{
+#'     Find and fetch cells across the whole atlas.}
 #'   \item{\code{\link{singlet_find}}}{Search the atlas with natural language
 #'     and get matching accessions.}
-#'   \item{\code{\link{singlet_find_load}}}{Search and load in one step.}
-#'   \item{\code{\link{singlet_download}}}{Download a study's bundle and
-#'     return its path.}
-#'   \item{\code{\link{read_singlet}}}{Read a single local `.singlet` bundle.}
+#'   \item{\code{\link{singlet_download}}}{Copy a study to the local cache for
+#'     offline use.}
+#'   \item{\code{\link{singlet_cache}}}{See and clear the local cache.}
 #' }
 #' \code{load()}, \code{find()}, \code{find_load()} and \code{download()}
 #' are the same functions under shorter names; \code{load()} and
@@ -26,7 +33,7 @@
 #'
 #' @section Low-level readers:
 #' \code{\link{read_1pz}}, \code{\link{read_singlet_dir}},
-#' \code{\link{read_cohort}}, \code{\link{as_sce}}, and
+#' \code{\link{read_cohort}}, \code{\link{singlet_dir_data}}, and
 #' \code{\link{as_seurat}} operate on raw pipeline output directories and the
 #' underlying per-sample matrix codec. Most users will not need them.
 #'

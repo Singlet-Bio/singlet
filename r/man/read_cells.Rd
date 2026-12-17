@@ -4,28 +4,29 @@
 \alias{read_cells}
 \title{Read cells downloaded from singlet.bio into one object}
 \usage{
-read_cells(path, as = c("sce", "seurat"))
+read_cells(path, as = c("data", "seurat"))
 }
 \arguments{
 \item{path}{A downloaded zip, the folder it unzipped to, a folder holding
 several downloads (parts and layers), or a character vector of any of
 these.}
 
-\item{as}{\code{"sce"} (default) for a SingleCellExperiment, or \code{"seurat"} for a
-Seurat object (counts in the RNA assay, other layers as their own assays).}
+\item{as}{`"data"` (default) for a [singlet_data] object, or `"seurat"` for a
+Seurat object (counts in the RNA assay, other layers as their own assays).
+`BiocSinglet::readCellsSCE()` returns a SingleCellExperiment.}
 }
 \value{
-A SingleCellExperiment (genes x cells) whose \code{counts} assay holds
-the counts layer (or the first layer downloaded), other layers as further
-assays, each cell's labels in \code{colData}, a \code{group} column when the
-download was split into groups, and the manifests in \code{metadata()}.
+A [singlet_data] object (genes x cells) whose `counts` assay holds
+  the counts layer (or the first layer downloaded), other layers as further
+  assays, each cell's labels in `$cells`, a `group` column when the
+  download was split into groups, and the manifests in `$metadata$singlet_download`.
 }
 \description{
 Read cells downloaded from singlet.bio into one object
 }
 \examples{
 \dontrun{
-sce <- singlet::read_cells("singlet_cells_1a2b3c.zip")
+d <- singlet::read_cells("singlet_cells_1a2b3c.zip")
 obj <- singlet::read_cells("downloads/", as = "seurat")
 }
 }

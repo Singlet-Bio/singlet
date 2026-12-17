@@ -15,15 +15,16 @@ write_s1(
 )
 }
 \arguments{
-\item{x}{A \code{dgCMatrix} or base matrix (genes x cells, with dimnames), a \code{SingleCellExperiment} or
-\code{SummarizedExperiment} (assay \code{assay}), or a \code{Seurat} object (layer \code{assay} of the default assay).
+\item{x}{A \code{dgCMatrix} or base matrix (genes x cells, with dimnames), a \code{\link{singlet_data}} object (assay
+\code{assay}), or a \code{Seurat} object (layer \code{assay} of the default assay). For a \code{SingleCellExperiment},
+\code{BiocSinglet::writeS1()} does the same.
 Values must be non-negative integers below 2^32.}
 
 \item{path}{File to write. It is written under a temporary name and renamed.}
 
 \item{sample_id}{ASCII id stored in the object header, at most 16 bytes.}
 
-\item{assay}{Assay (SCE) or layer (Seurat) holding the counts.}
+\item{assay}{Assay (\code{singlet_data}) or layer (Seurat) holding the counts.}
 
 \item{member}{Name of the matrix member.}
 

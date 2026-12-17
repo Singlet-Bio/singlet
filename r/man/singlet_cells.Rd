@@ -11,7 +11,7 @@ singlet_cells(
   columns = NULL,
   layers = FALSE,
   max_cells = NULL,
-  as = c("sce", "seurat"),
+  as = c("data", "seurat"),
   cache_dir = NULL,
   modalities = NULL,
   cell_type_level = 2L,
@@ -30,13 +30,14 @@ the cell-table data frame returning a logical vector; or \code{NULL} for every c
 
 \item{samples}{GSM accessions to restrict the Series to (default all).}
 
-\item{columns}{Columns to keep in \code{colData} (default all; see \code{\link{singlet_labels}}).}
+\item{columns}{Columns to keep in the cell table (default all; see \code{\link{singlet_labels}}).}
 
 \item{layers}{Also return \code{spliced} and \code{unspliced} assays.}
 
 \item{max_cells}{Keep at most this many cells per sample (the largest libraries first).}
 
-\item{as}{\code{"sce"} (default) or \code{"seurat"}.}
+\item{as}{\code{"data"} (default) for a \code{\link{singlet_data}} object, or \code{"seurat"} for a \code{Seurat}
+object (needs the \pkg{Seurat} package). For a \code{SingleCellExperiment} use \code{BiocSinglet::cellsSCE()}.}
 
 \item{cache_dir}{Cache directory (see \code{\link{load}}).}
 
@@ -49,7 +50,7 @@ it (default 0, none); see \code{\link{singlet_labels}}.}
 \item{include_unvalidated}{Also keep the columns a default load leaves out: \code{qc_doublet_score} (unvalidated) and the
 donor assignment's doublet calls \code{don_best_doublet}, \code{don_best_singlet} and \code{don_cell_status}.}
 
-\item{sample_facts}{Add the structured sample facts of the singlet.bio study API to \code{colData}: \code{tissue_type},
+\item{sample_facts}{Add the structured sample facts of the singlet.bio study API to the cell table: \code{tissue_type},
 \code{cell_line}, \code{cell_line_cellosaurus_id}, \code{tumor_sample_type}, \code{disease},
 \code{disease_ontology_term_id}, \code{donor_status} and \code{sample_kind} (factors; \code{NA} where the sample's
 GEO record does not say). Fetched once per study for a study read over HTTP; offline (\code{SINGLET_OFFLINE}), for a
@@ -59,9 +60,10 @@ local study or when the API cannot be reached the columns are absent. See \code{
 study) or a whole number; 1 sends them one at a time.}
 }
 \value{
-A \code{SingleCellExperiment} (or \code{Seurat}) with one column per selected cell named
-  \code{<GSM>_<barcode>}; \code{colData} has \code{gsm_id}, \code{matrix_column} (1-based column in the sample's
-  matrix), the per-cell columns (\code{\link{singlet_labels}}) and the sample facts (\code{tissue_type}, \code{disease}, ...).
+A \code{\link{singlet_data}} object (or \code{Seurat}) with one column per selected cell named
+  \code{<GSM>_<barcode>}; its \code{cells} data frame has \code{gsm_id}, \code{matrix_column} (1-based column in the
+  sample's matrix), the per-cell columns (\code{\link{singlet_labels}}) and the sample facts (\code{tissue_type},
+  \code{disease}, ...).
 }
 \description{
 Reads the (small) cell table of each requested sample, evaluates \code{where} on its columns
@@ -72,9 +74,10 @@ matrix chunks that contain the selected cells (a small sample is fetched whole, 
 }
 \examples{
 \donttest{
-if (curl::has_internet() && requireNamespace("SingleCellExperiment", quietly = TRUE)) {
-  deep <- singlet_cells("GSE156310", n_umi_exon > 500, samples = "GSM4728858",
-                        cache_dir = file.path(tempdir(), "singlet-example"))
+if (curl::has_internet()) {
+  deep <- try(singlet_cells("GSE156310", n_umi_exon > 500, samples = "GSM4728858",
+                            cache_dir = file.path(tempdir(), "singlet-example")))
+  if (!inherits(deep, "try-error")) table(deep$cells$cell_type)
 }
 }
 }

@@ -32,7 +32,6 @@ articles:
       for data downloaded from the atlas.
     contents:
       - quickstart
-      - interop
 
 reference:
   - title: Find and load data
@@ -41,11 +40,24 @@ reference:
       memory in one call. `load()`, `find()`, `find_load()` and `download()`
       are the same functions as their `singlet_` counterparts.
     contents:
+      - singlet_load
+      - singlet_samples
+      - singlet_study
+      - singlet_cells
+      - singlet_search_cells
+      - singlet_fetch_cells
+      - singlet_cell_fields
+      - singlet_contrast
       - singlet_find_load
       - singlet_find
-      - singlet_load
       - singlet_download
       - set_api_key
+  - title: Results and cache
+    contents:
+      - singlet_data
+      - singlet_labels
+      - singlet_cache
+      - read_cells
   - title: Modalities
     desc: >
       Reach everything else a bundle holds for a sample: splicing,
@@ -57,6 +69,7 @@ reference:
       - singlet_read
       - singlet_raw_counts
       - singlet_files
+      - singlet_study_modalities
       - SINGLET_MODALITIES
   - title: Bundle and cohort I/O
     desc: Lower-level readers for `.singlet` bundles, cohorts, and the underlying sparse-matrix codec.
@@ -67,10 +80,12 @@ reference:
       - read_1pz
       - pz_read_1pz_raw
       - aggregate_features_to_gene
-  - title: Conversion
-    desc: Convert pipeline output directories to common single-cell container classes.
+      - read_s1
+      - write_s1
+  - title: Pipeline output directories
+    desc: Read a directory the singlet pipeline wrote for one sample.
     contents:
-      - as_sce
+      - singlet_dir_data
       - as_seurat
   - title: Package
     contents:

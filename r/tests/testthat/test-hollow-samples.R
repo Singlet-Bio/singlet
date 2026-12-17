@@ -97,9 +97,6 @@ make_hollow_bundle <- function(gsms = c("GSM0000001", "GSM0000002")) {
 }
 
 skip_if_cannot_build_sce <- function() {
-    skip_if_not_installed("SingleCellExperiment")
-    skip_if_not_installed("SummarizedExperiment")
-    skip_if_not_installed("S4Vectors")
     if (!nzchar(Sys.which("zip"))) {
         skip("the `zip` command is not available")
     }

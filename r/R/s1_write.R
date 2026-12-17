@@ -5,8 +5,15 @@
 # for the same matrix. read_s1() reads it back exactly; load("x.s1") routes such a file to read_s1().
 
 .s1_counts_of <- function(x, assay) {
-    if (methods::is(x, "SingleCellExperiment") || methods::is(x, "SummarizedExperiment")) {
-        return(SummarizedExperiment::assay(x, assay))
+    if (inherits(x, "singlet_data")) {
+        m <- x$assays[[assay]]
+        if (is.null(m)) stop(sprintf("write_s1: the object has no assay '%s' (assays: %s)", assay, paste(names(x$assays), collapse = ", ")),
+                             call. = FALSE)
+        return(m)
+    }
+    if (methods::is(x, "SummarizedExperiment")) {
+        stop("write_s1: pass the count matrix (for example assay(x, \"counts\")), or use BiocSinglet::writeS1() for a ",
+             "SingleCellExperiment", call. = FALSE)
     }
     if (methods::is(x, "Seurat")) {
         if (requireNamespace("SeuratObject", quietly = TRUE) && "LayerData" %in% getNamespaceExports("SeuratObject")) {
@@ -26,12 +33,13 @@
 #' same matrix. Read it back with \code{\link{read_s1}} or \code{load("x.s1")}; stream minibatches from it in Python with
 #' \code{singlet.torch.S1Cells}.
 #'
-#' @param x A \code{dgCMatrix} or base matrix (genes x cells, with dimnames), a \code{SingleCellExperiment} or
-#'   \code{SummarizedExperiment} (assay \code{assay}), or a \code{Seurat} object (layer \code{assay} of the default assay).
+#' @param x A \code{dgCMatrix} or base matrix (genes x cells, with dimnames), a \code{\link{singlet_data}} object (assay
+#'   \code{assay}), or a \code{Seurat} object (layer \code{assay} of the default assay). For a \code{SingleCellExperiment},
+#'   \code{BiocSinglet::writeS1()} does the same.
 #'   Values must be non-negative integers below 2^32.
 #' @param path File to write. It is written under a temporary name and renamed.
 #' @param sample_id ASCII id stored in the object header, at most 16 bytes.
-#' @param assay Assay (SCE) or layer (Seurat) holding the counts.
+#' @param assay Assay (\code{singlet_data}) or layer (Seurat) holding the counts.
 #' @param member Name of the matrix member.
 #' @param gene_pack \code{NULL} to store gene ids inline, or the id of a vocabulary pack (at least 16 hex characters)
 #'   that holds them, stored as a reference instead. The row names must be the pack's gene table in order (a gene-level
@@ -152,7 +160,8 @@ write_s1 <- function(x, path, sample_id = "sample", assay = "counts", member = "
 #'
 #' @param path A \code{.s1} file written by \code{\link{write_s1}} (or by \code{singlet.write_s1()} in Python), or the
 #'   \code{http(s)} URL of one on a server that answers byte ranges.
-#' @param as \code{"matrix"} (a \code{dgCMatrix}, genes x cells), \code{"sce"} or \code{"seurat"}.
+#' @param as \code{"matrix"} (a \code{dgCMatrix}, genes x cells), \code{"data"} (a \code{\link{singlet_data}} object) or
+#'   \code{"seurat"}.
 #' @param member Name of the matrix member.
 #' @param genes Gene ids, for an object written with \code{gene_pack} (the pack is not read here).
 #' @param threads Decoder threads.
@@ -160,8 +169,8 @@ write_s1 <- function(x, path, sample_id = "sample", assay = "counts", member = "
 #'   number; 1 sends them one at a time. A large member is fetched in pieces of at least 8 MiB.
 #' @return The counts as \code{as} asks, with gene ids as row names and barcodes as column names.
 #' @export
-read_s1 <- function(path, as = c("matrix", "sce", "seurat"), member = "counts", genes = NULL, threads = 4L, io_threads = "auto") {
-    as <- match.arg(as)
+read_s1 <- function(path, as = c("matrix", "data", "seurat"), member = "counts", genes = NULL, threads = 4L, io_threads = "auto") {
+    as <- .sd_check_as(as[[1L]], c("matrix", "data", "seurat"), "read_s1()")
     remote <- grepl("^https?://", path)
     if (remote) {
         tr <- list(kind = "http", base = sub("/[^/]*$", "", path))
@@ -196,10 +205,8 @@ read_s1 <- function(path, as = c("matrix", "sce", "seurat"), member = "counts", 
     m <- methods::new("dgCMatrix", i = d$i, p = d$p, x = d$x, Dim = c(as.integer(h$m), as.integer(h$n)),
                       Dimnames = list(as.character(rows), as.character(cn$names)))
     if (as == "matrix") return(m)
-    .require_sce("read_s1(as = \"sce\")")
-    sce <- SingleCellExperiment::SingleCellExperiment(assays = list(counts = m))
-    S4Vectors::metadata(sce)$s1 <- list(sample_id = info$sample_id, member = member)
-    if (as == "sce") return(sce)
-    .require_seurat("read_s1(as = \"seurat\")")
-    .sce_to_seurat(sce)
+    d <- .sd_new(list(counts = m), data.frame(gene_id = rownames(m), row.names = rownames(m), stringsAsFactors = FALSE),
+                 metadata = list(s1 = list(sample_id = info$sample_id, member = member)))
+    if (as == "data") return(d)
+    .sd_to_seurat(d, "read_s1(as = \"seurat\")")
 }

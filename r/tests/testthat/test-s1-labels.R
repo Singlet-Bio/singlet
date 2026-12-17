@@ -117,7 +117,6 @@ labels_root <- local({
 skip_if_no_labels <- function() {
     testthat::skip_if_not_installed("Matrix")
     testthat::skip_if_not_installed("jsonlite")
-    testthat::skip_if_not_installed("SingleCellExperiment")
     r <- labels_root()
     if (is.na(r)) testthat::skip("no labelled test study: python -P tests/python/_s1_synth.py <dir> --labels")
     r
@@ -142,7 +141,7 @@ test_that("load() puts the labels in colData, matching the Python client", {
     with_labels_cache({
         mp <- file.path(root, "s1", "m", "GSE900001.json")
         expect_warning(sce <- load(mp), "skipped 1 of 3")
-        cd <- as.data.frame(SummarizedExperiment::colData(sce))
+        cd <- as.data.frame(sce$cells)
         truth <- utils::read.delim(file.path(root, "truth_GSM9000001_labels.tsv"), na.strings = "NA", stringsAsFactors = FALSE,
                                    quote = "", colClasses = c(barcode = "character"))
         one <- cd[cd$gsm_id == "GSM9000001", , drop = FALSE]
@@ -163,9 +162,9 @@ test_that("load() puts the labels in colData, matching the Python client", {
         three <- cd[cd$gsm_id == "GSM9000003", , drop = FALSE]
         expect_true(nrow(three) == 25L && all(is.na(three$cell_type)) && all(is.na(three$called_ed)))
         sce2 <- suppressWarnings(load(mp, cell_type_level = 6L, cell_type_min_score = 0, include_unvalidated = TRUE))
-        expect_true("qc_doublet_score" %in% names(SummarizedExperiment::colData(sce2)))
-        expect_true(all(singlet:::.s1_label_call_layer %in% names(SummarizedExperiment::colData(sce2))))
-        expect_identical(max(sce2$cell_type_level, na.rm = TRUE), 4L)
+        expect_true("qc_doublet_score" %in% names(sce2$cells))
+        expect_true(all(singlet:::.s1_label_call_layer %in% names(sce2$cells)))
+        expect_identical(max(sce2$cells$cell_type_level, na.rm = TRUE), 4L)
     })
 })
 
@@ -177,23 +176,22 @@ test_that("singlet_cells() filters on labels and hides the doublet score unless 
         expect_true(ncol(fem) > 0L && all((fem$matrix_column - 1L) %% 4L == 0L))
         expect_true(all(fem$cell_type_ontology_term_id == "CL:0000542"))
         hi <- singlet_cells(st, qc_doublet_score > 0.5, samples = "GSM9000001")
-        expect_true(ncol(hi) > 0L && !"qc_doublet_score" %in% names(SummarizedExperiment::colData(hi)))
+        expect_true(ncol(hi) > 0L && !"qc_doublet_score" %in% names(hi$cells))
         sh <- singlet_cells(st, qc_doublet_score > 0.5, samples = "GSM9000001", columns = c("qc_doublet_score", "cell_type"))
-        expect_setequal(names(SummarizedExperiment::colData(sh)), c("gsm_id", "matrix_column", "qc_doublet_score", "cell_type"))
+        expect_setequal(names(sh$cells), c("gsm_id", "matrix_column", "qc_doublet_score", "cell_type"))
         dbl <- singlet_cells(st, don_cell_status == "doublet", samples = "GSM9000001")  # the hidden calls still filter
-        expect_true(ncol(dbl) > 0L && !"don_cell_status" %in% names(SummarizedExperiment::colData(dbl)))
+        expect_true(ncol(dbl) > 0L && !"don_cell_status" %in% names(dbl$cells))
         both <- singlet_cells(st, called, samples = c("GSM9000001", "GSM9000003"))
         expect_identical(ncol(both), 65L)
     })
 })
 
 test_that("live: GSE286650 from data.singlet.bio has the labels in colData", {
-    skip_if_not(identical(Sys.getenv("SINGLET_LIVE_TESTS"), "1"), "set SINGLET_LIVE_TESTS=1 to read data.singlet.bio")
-    skip_if_not_installed("SingleCellExperiment")
+    skip_if_no_live()
     skip_if_not_installed("curl")
     with_labels_cache({
         sce <- singlet_load("GSE286650")
-        cd <- SummarizedExperiment::colData(sce)
+        cd <- sce$cells
         expect_true(all(c("cell_type", "cell_type_ontology_term_id", "sex_chrom", "ancestry_hancestro", "called", "called_ed",
                           "geo_cell_type") %in% names(cd)))
         expect_false("qc_doublet_score" %in% names(cd))

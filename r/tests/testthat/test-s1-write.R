@@ -99,8 +99,7 @@ local_pack_host <- function(env = parent.frame()) {
         dir.create(ref, recursive = TRUE)
         file.copy(c(pack, file.path(src, "index.json")), ref)
     } else {
-        skip_on_cran()
-        skip_if_offline("data.singlet.bio")
+        skip_if_no_live()
         host <- "https://data.singlet.bio"
     }
     withr::local_envvar(SINGLET_DATA_BASE = host, SINGLET_CACHE_DIR = withr::local_tempdir(.local_envir = env), .local_envir = env)
@@ -143,26 +142,36 @@ test_that("gene ids the pack does not hold are refused, not dropped", {
     expect_false(file.exists(f))
 })
 
-test_that("SingleCellExperiment in, SingleCellExperiment out, and load() reads the file", {
-    skip_if_not_installed("SingleCellExperiment")
+test_that("singlet_data in, singlet_data out, and load() reads the file", {
     m <- random_counts(50, 40, 0.2, seed = 4)
-    sce <- SingleCellExperiment::SingleCellExperiment(assays = list(counts = m))
     f <- tempfile(fileext = ".s1")
-    write_s1(sce, f)
-    back <- read_s1(f, as = "sce")
-    expect_identical(as.matrix(SummarizedExperiment::assay(back, "counts")), as.matrix(m))
-    loaded <- load(f)
-    expect_identical(as.matrix(SummarizedExperiment::assay(loaded, "counts")), as.matrix(m))
+    d0 <- read_s1(write_s1(m, f), as = "data")
+    expect_s3_class(d0, "singlet_data")
+    f2 <- tempfile(fileext = ".s1")
+    write_s1(d0, f2)
+    back <- read_s1(f2, as = "data")
+    expect_identical(as.matrix(back$assays$counts), as.matrix(m))
+    expect_identical(back$metadata$s1$member, "counts")
+    loaded <- load(f2)
+    expect_identical(as.matrix(loaded$assays$counts), as.matrix(m))
     expect_identical(dimnames(loaded), dimnames(m))
 })
 
+test_that("as = \"sce\" and \"spe\" point to BiocSinglet", {
+    m <- random_counts(10, 5, 0.3, seed = 6)
+    f <- write_s1(m, tempfile(fileext = ".s1"))
+    expect_error(read_s1(f, as = "sce"), class = "singlet_moved_to_bioc")
+    expect_error(load(f, as = "sce"), "BiocSinglet::loadSCE")
+    expect_error(load(f, as = "spe"), "BiocSinglet::loadSPE")
+    expect_error(load(f, as = "bogus"), "must be one of")
+})
+
 test_that("load() reads any one-matrix .s1 object, whatever its member is called", {
-    skip_if_not_installed("SingleCellExperiment")
     m <- random_counts(60, 45, 0.2, seed = 5)
     f <- tempfile(fileext = ".s1")
     write_s1(m, f, member = "rna")
     expect_identical(.s1_user_member(f), "rna")
     loaded <- load(f)
     expect_identical(dimnames(loaded), dimnames(m))
-    expect_identical(as.matrix(SummarizedExperiment::assay(loaded, "counts")), as.matrix(m))
+    expect_identical(as.matrix(loaded$assays$counts), as.matrix(m))
 })

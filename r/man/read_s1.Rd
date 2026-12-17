@@ -6,7 +6,7 @@
 \usage{
 read_s1(
   path,
-  as = c("matrix", "sce", "seurat"),
+  as = c("matrix", "data", "seurat"),
   member = "counts",
   genes = NULL,
   threads = 4L,
@@ -17,7 +17,8 @@ read_s1(
 \item{path}{A \code{.s1} file written by \code{\link{write_s1}} (or by \code{singlet.write_s1()} in Python), or the
 \code{http(s)} URL of one on a server that answers byte ranges.}
 
-\item{as}{\code{"matrix"} (a \code{dgCMatrix}, genes x cells), \code{"sce"} or \code{"seurat"}.}
+\item{as}{\code{"matrix"} (a \code{dgCMatrix}, genes x cells), \code{"data"} (a \code{\link{singlet_data}} object) or
+\code{"seurat"}.}
 
 \item{member}{Name of the matrix member.}
 

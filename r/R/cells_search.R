@@ -226,24 +226,25 @@ print.singlet_contrast <- function(x, ...) {
 #' @inheritParams singlet_search_cells
 #' @param max_cells Stop after this many cells (default 10,000). The count is taken in whole samples, so a few more may
 #'   be returned.
-#' @param as \code{"sce"} (default) or \code{"seurat"}.
+#' @param as \code{"data"} (default) for a \code{\link{singlet_data}} object, or \code{"seurat"}. For a
+#'   \code{SingleCellExperiment} use \code{BiocSinglet::fetchCellsSCE()}.
 #' @param cache_dir Cache directory (see \code{\link{load}}).
 #' @param ... Passed to \code{\link{singlet_cells}} (for example \code{layers = TRUE} or \code{cell_type_level}).
-#' @return A \code{SingleCellExperiment} (or \code{Seurat}) with one column per cell, \code{colData} as in
+#' @return A \code{\link{singlet_data}} object (or \code{Seurat}) with one column per cell, the cell table as in
 #'   \code{\link{singlet_cells}}; or \code{NULL} (invisibly) if nothing matches.
 #' @details Cells of one organism can be combined; give \code{organism} in \code{where} when the filter could match several.
 #' @examples
 #' \donttest{
-#' if (curl::has_internet() && requireNamespace("SingleCellExperiment", quietly = TRUE)) {
+#' if (curl::has_internet()) {
 #'   b_cells <- list(cell_type = "B cell", organism = "Homo sapiens", tissue = "blood")
-#'   sce <- singlet_fetch_cells(b_cells, max_cells = 50)
+#'   d <- try(singlet_fetch_cells(b_cells, max_cells = 50))
 #' }
 #' }
 #' @seealso \code{\link{singlet_search_cells}}, \code{\link{singlet_gather}}
 #' @export
-singlet_fetch_cells <- function(where, max_cells = 10000L, include_low_qc = FALSE, as = c("sce", "seurat"),
+singlet_fetch_cells <- function(where, max_cells = 10000L, include_low_qc = FALSE, as = c("data", "seurat"),
                                 cache_dir = NULL, ...) {
-    as <- match.arg(as)
+    as <- .sd_check_as(as[[1L]], c("data", "seurat"), "singlet_fetch_cells()")
     pages <- singlet_cells_slice(where, max_cells = max_cells, include_low_qc = include_low_qc)
     if (length(pages$cells) == 0L) {
         message("singlet_fetch_cells: no cells match")
@@ -293,17 +294,18 @@ singlet_cells_slice <- function(where, max_cells = 10000L, include_low_qc = FALS
 #'   \code{GSM = columns}.
 #' @param gse Optional named character vector GSM -> GSE; looked up when missing.
 #' @inheritParams singlet_fetch_cells
-#' @return A \code{SingleCellExperiment} (or \code{Seurat}); \code{colData$matrix_column} is the 1-based column.
+#' @return A \code{\link{singlet_data}} object (or \code{Seurat}); \code{$cells$matrix_column} is the 1-based column.
 #' @examples
 #' \donttest{
-#' if (curl::has_internet() && requireNamespace("SingleCellExperiment", quietly = TRUE)) {
-#'   sce <- singlet_gather(list(list(gsm = "GSM4728858", columns = c(115L, 175L, 260L))))
+#' if (curl::has_internet()) {
+#'   d <- try(singlet_gather(list(list(gsm = "GSM4728858", columns = c(115L, 175L, 260L))),
+#'                           cache_dir = file.path(tempdir(), "singlet-example")))
 #' }
 #' }
 #' @rdname singlet_fetch_cells
 #' @export
-singlet_gather <- function(cells, gse = NULL, as = c("sce", "seurat"), cache_dir = NULL, ...) {
-    as <- match.arg(as)
+singlet_gather <- function(cells, gse = NULL, as = c("data", "seurat"), cache_dir = NULL, ...) {
+    as <- .sd_check_as(as[[1L]], c("data", "seurat"), "singlet_gather()")
     if (!is.null(names(cells)) && all(nzchar(names(cells))) && !is.list(cells[[1L]])) {
         cells <- lapply(names(cells), function(g) list(gsm = g, columns = cells[[g]]))
     }
@@ -318,12 +320,12 @@ singlet_gather <- function(cells, gse = NULL, as = c("sce", "seurat"), cache_dir
     gse_of <- vapply(names(want), function(g) {
         if (!is.null(gse) && !is.na(gse[g])) unname(gse[g]) else .gse_of(g, cache = cache)
     }, "")
-    sces <- lapply(unique(gse_of), function(s) {
+    ds <- lapply(unique(gse_of), function(s) {
         .singlet_cells_by_column(s, want[names(want)[gse_of == s]], cache_dir = cache_dir, ...)
     })
-    sce <- if (length(sces) == 1L) sces[[1L]] else .combine_sces(sces)
-    if (as == "seurat") return(.sce_to_seurat(sce))
-    sce
+    d <- .sd_combine(ds)
+    if (as == "seurat") return(.sd_to_seurat(d, "singlet_gather(as = \"seurat\")"))
+    d
 }
 
 # singlet_cells() for given 0-based columns per sample of one study.
@@ -332,5 +334,5 @@ singlet_gather <- function(cells, gse = NULL, as = c("sce", "seurat"), cache_dir
         cols <- cols_by_gsm[[g]]
         singlet_cells(gse, where = function(df) (seq_len(nrow(df)) - 1L) %in% cols, samples = g, cache_dir = cache_dir, ...)
     })
-    if (length(parts) == 1L) parts[[1L]] else .combine_sces(parts)
+    .sd_combine(parts)
 }

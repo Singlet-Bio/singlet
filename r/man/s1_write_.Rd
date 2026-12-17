@@ -2,7 +2,9 @@
 % Please edit documentation in R/RcppExports.R
 \name{s1_write_}
 \alias{s1_write_}
-\title{Encode a canonical CSC (genes x cells) as a .s1 sample object with one pz2 member; returns the object bytes.}
+\title{Encode a canonical CSC (genes x cells) as a .s1 sample object with one pz2 member; returns the object bytes.
+`gene_pack` is "" (row names inline) or a full 32-hex pack id; `rows_member` the pack list the row names are ("genes" or the
+pack's member); `rows_sha256`, when not "", the sha256 the NUL-terminated row names must have (the pack's sha256_names).}
 \usage{
 s1_write_(
   p,
@@ -15,10 +17,14 @@ s1_write_(
   sample_id,
   member,
   gene_pack,
+  rows_member,
+  rows_sha256,
   threads
 )
 }
 \description{
 Encode a canonical CSC (genes x cells) as a .s1 sample object with one pz2 member; returns the object bytes.
+`gene_pack` is "" (row names inline) or a full 32-hex pack id; `rows_member` the pack list the row names are ("genes" or the
+pack's member); `rows_sha256`, when not "", the sha256 the NUL-terminated row names must have (the pack's sha256_names).
 }
 \keyword{internal}

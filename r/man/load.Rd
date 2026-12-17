@@ -3,11 +3,11 @@
 \name{load}
 \alias{load}
 \alias{singlet_load}
-\title{Load Singlet data by accession or bundle path}
+\title{Load Singlet data by accession or local path}
 \usage{
 load(
   x,
-  as = c("sce", "seurat", "spe"),
+  as = c("data", "seurat"),
   cache_dir = NULL,
   legacy = NULL,
   modalities = NULL,
@@ -16,12 +16,13 @@ load(
   include_unvalidated = FALSE,
   sample_facts = TRUE,
   io_threads = "auto",
+  spatial = NULL,
   spatial_images = "lowres"
 )
 
 singlet_load(
   x,
-  as = c("sce", "seurat", "spe"),
+  as = c("data", "seurat"),
   cache_dir = NULL,
   legacy = NULL,
   modalities = NULL,
@@ -30,6 +31,7 @@ singlet_load(
   include_unvalidated = FALSE,
   sample_facts = TRUE,
   io_threads = "auto",
+  spatial = NULL,
   spatial_images = "lowres"
 )
 }
@@ -41,16 +43,17 @@ accession is resolved to its parent Series through the Singlet API; only
 that sample's members are fetched. A local \code{.s1} file written by
 \code{\link{write_s1}} is read with \code{\link{read_s1}}.}
 
-\item{as}{Output class: \code{"sce"} (default) for a
-\code{SingleCellExperiment}, \code{"seurat"} for a \code{Seurat}
-object, or \code{"spe"} for a \code{SpatialExperiment} (needs the
-\pkg{SpatialExperiment} package; see the Visium section). The Visium
-columns of \code{"sce"} are left out to keep that default unchanged.}
+\item{as}{Output class: \code{"data"} (default) for a
+\code{\link{singlet_data}} object (sparse matrices and data frames), or
+\code{"seurat"} for a \code{Seurat} object (needs the \pkg{Seurat}
+package). For a \code{SingleCellExperiment} or \code{SpatialExperiment},
+use the Bioconductor package \pkg{BiocSinglet} (\code{loadSCE()},
+\code{loadSPE()}), which builds them from this function's result.}
 
-\item{cache_dir}{Directory in which to cache downloaded bundles. Defaults
+\item{cache_dir}{Directory in which to cache downloaded data. Defaults
 to \code{tools::R_user_dir("singlet", "cache")} (override with the
-\code{SINGLET_CACHE_DIR} environment variable). Existing bundles are
-reused rather than re-downloaded, and \code{GSM} lookups are
+\code{SINGLET_CACHE_DIR} environment variable); see \code{\link{singlet_cache}}.
+Manifests and vocabulary packs are reused rather than re-downloaded, and \code{GSM} lookups are
 remembered there, so a sample of an already cached study loads offline.}
 
 \item{legacy}{\code{TRUE} reads the legacy \code{.singlet} bundle of an
@@ -68,23 +71,23 @@ spliced + unspliced; needs the exon and intron matrices),
 intron matrix only), \code{"ambient_corrected"} (assay: counts with each
 called cell's estimated ambient molecules removed; never part of the
 default), \code{"splice_junctions"} and \code{"psi"}
-(\code{altExp}s on the junctions; junction matrix only, \code{psi} is
+(matrices in \code{alt} on the junctions; junction matrix only, \code{psi} is
 the true percent spliced in), \code{"mt"} and \code{"vdj"}
-(\code{altExp}s). The cell table is always read. \code{NULL} (default)
+(in \code{alt}). The cell table is always read. \code{NULL} (default)
 returns counts, spliced and unspliced. A modality that no requested sample
 carries stops with a message listing what the study has (see
 \code{\link{singlet_study_modalities}}). A legacy bundle is downloaded
 whole and only subset, with a warning.}
 
 \item{cell_type_level, cell_type_min_score}{Per-sample studies: the deepest
-level of \code{colData$cell_type} (default 2, compartment and lineage) and
+level of \code{cell_type} (default 2, compartment and lineage) and
 an extra minimum path score for it (default 0, none). See \code{\link{singlet_labels}}.}
 
 \item{include_unvalidated}{Also keep the columns a default load leaves out:
 the unvalidated \code{qc_doublet_score} and the donor assignment's doublet
 calls (\code{don_best_doublet}, \code{don_best_singlet}, \code{don_cell_status}).}
 
-\item{sample_facts}{Add the structured sample facts of the singlet.bio study API to \code{colData}: \code{tissue_type},
+\item{sample_facts}{Add the structured sample facts of the singlet.bio study API to the cell table: \code{tissue_type},
 \code{cell_line}, \code{cell_line_cellosaurus_id}, \code{tumor_sample_type}, \code{disease},
 \code{disease_ontology_term_id}, \code{donor_status} and \code{sample_kind} (factors; \code{NA} where the sample's
 GEO record does not say). Fetched once per study for a study read over HTTP; offline (\code{SINGLET_OFFLINE}), for a
@@ -95,15 +98,18 @@ HTTP, 1 for a local one) or a whole number. 1 sends them one at a time. Once a s
 members and matrix chunks can be fetched in any order, so on a high-latency link several in flight hide the round trips.
 This budget is separate from the decoder's CPU threads; the result does not depend on it.}
 
+\item{spatial}{Read the spot positions of Visium samples (see the Visium section). \code{NULL} (default) reads them for
+\code{as = "seurat"} only.}
+
 \item{spatial_images}{Visium samples with the authors' slide images
-(\code{as = "spe"} or \code{"seurat"}): which images to attach,
+(\code{spatial = TRUE}): which images to fetch,
 \code{"lowres"} (default), \code{"hires"} or both. Images are fetched
 once and cached.}
 }
 \value{
-A combined \code{SingleCellExperiment} (when \code{as = "sce"}) or
+A \code{\link{singlet_data}} object (when \code{as = "data"}) or
   \code{Seurat} object (when \code{as = "seurat"}) spanning all inputs.
-  For a per-sample study, \code{colData} holds the per-cell labels
+  For a per-sample study, the \code{cells} data frame holds the per-cell labels
   (\code{cell_type}, \code{cell_type_ontology_term_id}, \code{sex_chrom},
   \code{ancestry_hancestro}, ...), the cell calls (\code{called},
   \code{called_ed}) and the QC columns of each sample, then the GEO sample
@@ -112,19 +118,19 @@ A combined \code{SingleCellExperiment} (when \code{as = "sce"}) or
   see \code{\link{singlet_labels}}.
   Samples with no usable cells (for example an empty count matrix left by
   a failed pipeline run) are skipped with a warning and listed, with the
-  reason, in \code{metadata(sce)$skipped_samples}
+  reason, in \code{$metadata$skipped_samples}
   (\code{obj@misc$skipped_samples} for Seurat).
 }
 \description{
 The primary entry point for working with the Singlet atlas from R. Accepts
 one or more inputs that may be GEO accessions (\code{"GSE..."} or
-\code{"GSM..."}), local \code{.singlet} bundle paths, or a mix of these,
-and returns a single combined object. Accessions are downloaded (and
-cached) from \code{https://data.singlet.bio} on demand: only the sample
-members that gene-level counts need are fetched, with HTTP Range requests,
-and decoded once in C++; local paths are read directly. Multiple inputs are
-combined column-wise on their shared gene axis. \code{singlet_load()} is the
-same function.
+\code{"GSM..."}), local study manifests, \code{.s1} files or legacy
+\code{.singlet} bundles, or a mix of these, and returns one combined object.
+Accessions are read from \code{https://data.singlet.bio} on demand: only the
+sample members that gene-level counts need are fetched, with HTTP Range
+requests, and decoded once in C++; local paths are read directly. Multiple
+inputs are combined column-wise on their shared gene axis.
+\code{singlet_load()} is the same function.
 }
 \details{
 Downloads honor three environment variables: \code{SINGLET_DATA_BASE}
@@ -134,48 +140,56 @@ objects are fetched from \code{<base>/s1/...}),
 \code{https://singlet.bio/api}) and \code{SINGLET_CACHE_DIR} (the on-disk
 cache location).
 
+\code{options(singlet.max_requests_per_minute = n)} (or the environment variable
+\code{SINGLET_MAX_REQUESTS_PER_MINUTE}) caps the request rate to the Singlet
+hosts: requests are sent one at a time, at least \code{60 / n} seconds apart.
+Use it for long scripts that read many studies. When both are set, the
+lower rate applies. There is no cap by default.
+
 \code{load()} masks \code{base::load()} once the package is attached;
 \code{singlet_load()} is the same function under a name that masks
 nothing.
 }
 \section{Visium samples}{
 
-With \code{as = "spe"} (a \code{SpatialExperiment}) or \code{as = "seurat"}, samples that hold a spot table
-(\code{spatial_positions.tsv}) get \code{colData} columns \code{in_tissue}, \code{in_tissue_source},
-\code{array_row}, \code{array_col} and \code{library_id} (the GSM accession). The authors' Space Ranger files are
+With \code{spatial = TRUE} (the default for \code{as = "seurat"}), samples that hold a spot table
+(\code{spatial_positions.tsv}) get the cell-table columns \code{in_tissue}, \code{in_tissue_source},
+\code{array_row}, \code{array_col}, \code{library_id} (the GSM accession), \code{spatial_x} and \code{spatial_y}.
+The authors' Space Ranger files are
 linked from the manifest (\code{sample$spatial}) or from the study index
 \code{https://data.singlet.bio/s1/sp/<GSE>.json}. When the authors' pixel positions exist
-(\code{in_tissue_source} \code{"authors"} where they cover a spot), \code{spatialCoords(spe)} are
-\code{pxl_col_in_fullres} and \code{pxl_row_in_fullres}, \code{in_tissue} is the authors' flag, and
-\code{imgData(spe)} holds the slide images with their \code{scaleFactor} (\code{tissue_lowres_scalef} or
-\code{tissue_hires_scalef}). Otherwise \code{spatialCoords} are \code{array_col} and \code{array_row}, \code{in_tissue} is
-singlet's count-based call and there are no images. \code{metadata(spe)$spatial[[GSM]]} lists the scale factors, source
-URLs, note, \code{positions} (\code{"authors"} or \code{"grid"}) and \code{in_tissue_source}. For Seurat, each library with
+(\code{in_tissue_source} \code{"authors"} where they cover a spot), \code{spatial_x} and \code{spatial_y} are
+\code{pxl_col_in_fullres} and \code{pxl_row_in_fullres}, \code{in_tissue} is the authors' flag, and the slide
+images are fetched with their scale factor (\code{tissue_lowres_scalef} or \code{tissue_hires_scalef}). Otherwise
+they are \code{array_col} and \code{array_row}, \code{in_tissue} is singlet's count-based call and there are no images.
+\code{$metadata$spatial[[GSM]]} holds, per library, \code{meta} (scale factors, source URLs, note, \code{positions}
+(\code{"authors"} or \code{"grid"}) and \code{in_tissue_source}), \code{images} (paths of the cached PNG files),
+\code{scale}, \code{table} and \code{barcodes}. \pkg{BiocSinglet}'s \code{loadSPE()} turns this into a
+\code{SpatialExperiment}. For Seurat, each library with
 author positions, a lowres image and scale factors becomes an image (\code{VisiumV2}, or \code{VisiumV1} before
-SeuratObject 5.1); other samples keep the grid in \code{meta.data} only.
+SeuratObject 5.1; reading the image needs the \pkg{png} package); other samples keep the grid in \code{meta.data} only.
 }
 
 \examples{
 \donttest{
-if (curl::has_internet() && requireNamespace("SingleCellExperiment", quietly = TRUE)) {
+if (curl::has_internet()) {
   cache <- file.path(tempdir(), "singlet-example")
   # One sample: resolves to its study (GSE156310) and keeps only its cells
-  sce <- singlet_load("GSM4728858", cache_dir = cache)
-  table(sce$cell_type)
+  d <- try(singlet_load("GSM4728858", cache_dir = cache))
+  if (!inherits(d, "try-error")) {
+    print(d)
+    table(d$cells$cell_type)
+  }
 }
 }
 \dontrun{
 # Whole studies, combined on their shared gene axis (larger downloads)
-sce <- singlet_load(c("GSE138867", "GSE146974"))
+d <- singlet_load(c("GSE138867", "GSE146974"))
 obj <- singlet_load("GSE138867", as = "seurat")
-
-# A Visium sample with the authors' slide image
-spe <- singlet_load("GSM7998254", as = "spe")
-SpatialExperiment::imgData(spe)
 }
 
 }
 \seealso{
-\code{\link{read_singlet}}, \code{\link{find}},
-  \code{\link{find_load}}
+\code{\link{singlet_data}}, \code{\link{read_singlet}}, \code{\link{find}},
+  \code{\link{find_load}}, \code{\link{singlet_samples}}
 }

@@ -39,7 +39,7 @@ is attached; \code{singlet_find()} masks nothing.
 \examples{
 \dontrun{
 hits <- singlet_find("T cells from pediatric AML")
-sce <- singlet_load(hits[1:3])
+d <- singlet_load(hits[1:3])
 
 # One accession per sample instead of per study
 samples <- singlet_find("human PBMC from smokers", level = "gsm")

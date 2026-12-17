@@ -16,23 +16,27 @@ knitr::opts_chunk$set(
 ```
 
 The `singlet` package gives you programmatic access to the Singlet
-single-cell genomics atlas. You work with two simple things: **GEO
-accessions** (such as `"GSE138867"` or `"GSM4120733"`) and **cell searches**
-across the whole atlas. Each study is published as one `.s1` object per sample
-plus a manifest; the package fetches only the parts it needs, caches them, and
-assembles them into the single-cell objects you already use.
+single-cell RNA-seq atlas (<https://singlet.bio>). You work with two simple
+things: **GEO accessions** (such as `"GSE138867"` or `"GSM4120733"`) and
+**cell searches** across the whole atlas. Each study is published as one `.s1`
+object per sample plus a manifest; the package fetches only the parts it
+needs, caches them, and returns sparse matrices and data frames.
 
-The chunks below need network access and download real studies, so they are
+`singlet` is the light client: it needs no Bioconductor packages. For
+`SingleCellExperiment` and `SpatialExperiment` objects, install the
+Bioconductor package **BiocSinglet**, which builds them from what `singlet`
+reads.
+
+Most chunks below need network access and download real studies, so they are
 not run when the vignette is built. Every one of them works as written
-against the public atlas.
+against the public atlas. The chunk in the last section runs offline.
 
 ## Install
 
 ```{r install}
-install.packages(c("remotes", "BiocManager"))
-BiocManager::install(c("SingleCellExperiment", "SummarizedExperiment", "S4Vectors"))
-remotes::install_github("Singlet-Bio/singlet", subdir = "r")
-# once on CRAN: install.packages("singlet")
+install.packages("singlet")
+# Until it is on CRAN, from the Singlet r-universe (binaries for Windows, macOS and Linux):
+install.packages("singlet", repos = c("https://singlet-bio.r-universe.dev", "https://cloud.r-project.org"))
 ```
 
 ```{r setup}
@@ -45,23 +49,40 @@ library(singlet)
 `utils::find()` once the package is attached, so this vignette uses the
 `singlet_` names.
 
+## Look before you load
+
+`singlet_samples()` lists a study's samples with their cell counts, depth,
+modalities, GEO sample metadata and sample facts. It reads only the study's
+manifest, so it is the cheap way to decide what to load.
+
+```{r samples}
+s <- singlet_samples("GSE138867")
+s[, c("gsm_id", "n_cells", "median_umi", "geo_tissue", "tissue_type", "disease")]
+```
+
 ## Load a study by accession
 
 Pass a GEO Series accession to `singlet_load()`. The study's manifest and the
 parts of its sample objects that hold the count matrices are fetched from
-`https://data.singlet.bio`, cached locally, and assembled into a
-`SingleCellExperiment`.
+`https://data.singlet.bio`, cached locally, and returned as a `singlet_data`
+object: a list of sparse matrices and data frames.
 
 ```{r load-one}
-sce <- singlet_load("GSE138867")
-sce
-table(sce$gsm_id)
+d <- singlet_load("GSE138867")
+d
+dim(d$assays$counts)          # genes x cells, a dgCMatrix
+head(d$genes)                 # gene_id, gene_name
+table(d$cells$gsm_id)         # one row per cell
 ```
 
-Subsequent calls reuse the cached objects instead of downloading them again. The
-cache lives in `tools::R_user_dir("singlet", "cache")` by default; override
-it with the `cache_dir` argument or the `SINGLET_CACHE_DIR` environment
-variable.
+`d$assays` holds `counts` (spliced + unspliced), `spliced` and `unspliced`;
+`d$cells` the per-cell labels, QC and sample metadata; `d$metadata` the
+manifest summary and any samples that were skipped.
+
+The cache lives in `tools::R_user_dir("singlet", "cache")` by default;
+override it with the `cache_dir` argument or the `SINGLET_CACHE_DIR`
+environment variable. `singlet_cache()` shows what it holds and
+`singlet_cache_clear()` empties it.
 
 ## Load a single sample
 
@@ -69,19 +90,19 @@ A GEO Sample accession works too. `singlet_load()` looks up the study it
 belongs to, fetches that sample from the study, and keeps only the sample's cells.
 
 ```{r load-gsm}
-sce <- singlet_load("GSM4120733")
-unique(sce$gsm_id)
+d <- singlet_load("GSM4120733")
+unique(d$cells$gsm_id)
 ```
 
 ## Per-cell labels
 
-Per-sample studies carry per-cell labels, cell calls and QC columns, and `colData` has them in front of the GEO sample
-metadata (`?singlet_labels`):
+Per-sample studies carry per-cell labels, cell calls and QC columns, and the
+cell table has them in front of the GEO sample metadata (`?singlet_labels`):
 
 ```{r labels}
-sce <- singlet_load("GSE286650")
-table(sce$cell_type, sce$sex_chrom)          # CL label at level <= 2 (compartment, lineage)
-head(SummarizedExperiment::colData(sce)[, c("cell_type_ontology_term_id", "cell_type_deepest", "ancestry_hancestro", "called_ed")])
+d <- singlet_load("GSE286650")
+table(d$cells$cell_type, d$cells$sex_chrom)  # CL label at level <= 2 (compartment, lineage)
+head(d$cells[, c("cell_type_ontology_term_id", "cell_type_deepest", "ancestry_hancestro", "called_ed")])
 # select cells by label before the matrices are downloaded
 cm <- singlet_cells("GSE286650", cell_type == "cardiac muscle cell" & sex_chrom == "male")
 ```
@@ -92,7 +113,6 @@ cm <- singlet_cells("GSE286650", cell_type == "cardiac muscle cell" & sex_chrom 
 - `sex_chrom`: chromosomal sex, 98.1% agreement with GEO sample metadata. `ancestry_hancestro`: continental HANCESTRO
   category, human donors with coverage tables only.
 - `called` is the default cell call and `called_ed` the EmptyDrops call.
-- Published objects carry no per-cell mitochondrial DNA or doublet columns.
 - The curated GEO fields are `geo_tissue`, `geo_cell_type`, `geo_disease`, `geo_sex` and `geo_age`.
 
 ## Combine several studies
@@ -101,8 +121,8 @@ Give `singlet_load()` a vector of accessions (or local manifest paths, or a
 mix) and it returns one combined object aligned on the shared gene axis.
 
 ```{r load-many}
-sce <- singlet_load(c("GSE138867", "GSE146974"))
-table(sce$gsm_id)
+d <- singlet_load(c("GSE138867", "GSE146974"))
+table(d$cells$gsm_id)
 ```
 
 Samples with no usable cells (for example an empty count matrix left by a
@@ -110,22 +130,35 @@ failed pipeline run) are skipped with a warning instead of failing the load.
 The metadata records which ones and why:
 
 ```{r skipped}
-S4Vectors::metadata(sce)$skipped_samples
+d$metadata$skipped_samples
+```
+
+## Search the whole atlas for cells
+
+`singlet_search_cells()` counts and locates cells by their labels (cell type,
+chromosomal sex, genetic ancestry) and by their sample's metadata (tissue,
+disease, stage, organism, assay, ...); ontology terms match their descendants.
+`singlet_fetch_cells()` then loads just those cells, from every study that has them.
+
+```{r cells}
+hits <- singlet_search_cells(list(cell_type = "T cell", sex = "female", tissue = "blood"))
+hits
+hits$unmapped   # samples a sample-level filter cannot see (no value recorded)
+
+b <- singlet_fetch_cells(list(cell_type = "B cell", organism = "Homo sapiens", tissue = "blood"),
+                         max_cells = 2000)
+table(b$cells$gsm_id)
+singlet_cell_fields()   # every field and its coverage
 ```
 
 ## Search with natural language
 
 `singlet_find()` turns a free-text description into matching accessions.
+This search is rate-limited; an API key (`set_api_key()`) raises the limit.
 
 ```{r find}
 hits <- singlet_find("T cells from pediatric AML")
-hits
-
-# One accession per sample instead of per study
 singlet_find("human PBMC from smokers", level = "gsm", limit = 10)
-
-# Search and load in a single step
-sce <- singlet_find_load("microglia from Alzheimer's brain", limit = 5)
 ```
 
 ## Convert to Seurat
@@ -135,38 +168,20 @@ Ask for a `Seurat` object directly with `as = "seurat"` (this needs
 
 ```{r seurat}
 obj <- singlet_load("GSE138867", as = "seurat")
-obj
-
-# Per-sample metadata is carried into the object's cell metadata
 head(obj[[]])
-```
-
-## Search the whole atlas for cells
-
-`singlet_search_cells()` counts and locates cells by their labels (cell type,
-chromosomal sex, genetic ancestry) and by their sample's metadata (tissue,
-disease, stage, organism, assay, ...); ontology terms match their descendants.
-`singlet_fetch_cells()` then loads just those cells.
-
-```{r cells}
-hits <- singlet_search_cells(list(cell_type = "T cell", sex = "female", tissue = "blood"))
-hits
-hits$unmapped   # samples a sample-level filter cannot see (no value recorded)
-
-sce <- singlet_fetch_cells(list(cell_type = "B cell", organism = "Homo sapiens", tissue = "blood"),
-                           max_cells = 2000)
-singlet_cell_fields()   # every field and its coverage
 ```
 
 ## Other modalities
 
-Beyond gene counts, a study's samples can carry spliced and unspliced layers,
-splice junctions and PSI and V(D)J usage. Ask what a study has, then load it.
+Beyond gene counts, a study's samples can carry splice junctions and PSI,
+V(D)J usage and more. Ask what a study has, then load it; matrices on other
+feature axes are in `d$alt`.
 
 ```{r modalities}
 singlet_study_modalities("GSE144434")   # CITE-seq of human PBMC
-sce <- singlet_load("GSE144434", modalities = c("counts", "spliced", "unspliced"))
-SummarizedExperiment::assayNames(sce)
+d <- singlet_load("GSE144434", modalities = c("counts", "splice_junctions"))
+names(d$assays)
+dim(d$alt$splice_junctions)
 ```
 
 ## Working offline
@@ -177,17 +192,25 @@ without the network.
 
 ```{r local}
 path <- singlet_download("GSE138867")
-sce <- singlet_load(path)
+d <- singlet_load(path)
 ```
 
-## Where the data comes from
+## Your own matrices as `.s1` files
 
-Each cell carries its source sample in `colData(sce)$gsm_id`, alongside
-tissue, cell type, disease, protocol, and other study metadata when
-available. The study's manifest revision and modalities are attached to
-`metadata(sce)` for full provenance.
+`write_s1()` stores a count matrix in the same format, and `read_s1()` reads
+it back exactly. This chunk runs offline.
 
-```{r provenance}
-SummarizedExperiment::colData(sce)
-names(S4Vectors::metadata(sce))
+```{r own-s1, eval = TRUE}
+library(singlet)
+m <- Matrix::rsparsematrix(200, 30, 0.1, rand.x = function(n) sample(1:5, n, TRUE))
+dimnames(m) <- list(paste0("gene", 1:200), paste0("cell", 1:30))
+f <- write_s1(m, file.path(tempdir(), "mine.s1"))
+d <- read_s1(f, as = "data")
+d
+identical(as.matrix(d$assays$counts), as.matrix(m))
 ```
+
+## Citing
+
+`citation("singlet")` lists what to cite: the original study of every dataset
+you use, singlet.bio with the date you accessed it, and this package.

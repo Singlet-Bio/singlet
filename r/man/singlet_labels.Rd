@@ -5,7 +5,7 @@
 \title{Per-cell labels of .s1 studies}
 \description{
 \code{\link{load}} / \code{singlet_load()} and \code{\link{singlet_cells}} put the per-cell columns of every sample's cells
-table into \code{colData}, in front of the GEO sample metadata:
+table into the cell table (\code{$cells}; \code{colData} in \pkg{BiocSinglet}), in front of the GEO sample metadata:
 \describe{
   \item{\code{cell_type}, \code{cell_type_ontology_term_id}}{Cell Ontology name and id at the default level: the deepest level
     \code{k <= cell_type_level} (default 2) that the labeller's gating reached; with \code{cell_type_min_score > 0} (default 0)
@@ -43,7 +43,7 @@ where the record does not say; \code{sample_facts = FALSE} leaves them out, and 
 }
 }
 \details{
-\strong{Accuracy} (docs/cell_annotation.md): cell type per-study accuracy against CELLxGENE author labels is 0.84 at level 1,
+\strong{Accuracy}: cell type per-study accuracy against CELLxGENE author labels is 0.84 at level 1,
 0.75 at level 2, 0.43 at level 3 and 0.32 at level 4, so levels 3+ are previews; the score ranks calls and is optimistic above
 0.9. Sex agrees with GEO metadata for 153 of 156 called samples (98.1\%). Ancestry is continental (HANCESTRO), for human donors
 with coverage only (under 2\% of cells).

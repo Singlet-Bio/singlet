@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Visium samples: the spot table of a .s1 sample (spatial_positions.tsv), the authors' Space Ranger files linked from the
-# manifest (sample$spatial) or from the study index s1/sp/<GSE>.json, and their assembly into a SpatialExperiment or the
-# image slot of a Seurat object. Layout of the link: docs/format-s1.md section 14.2.
+# manifest (sample$spatial) or from the study index s1/sp/<GSE>.json, and their assembly into plain columns, the metadata
+# that BiocSinglet turns into a SpatialExperiment, and the image slot of a Seurat object. Layout of the link: docs/format-s1.md section 14.2.
 
 .s1_sp_pos_member <- "spatial_positions.tsv"
 
@@ -159,14 +159,14 @@
     out
 }
 
-# x, y of spatialCoords: fullres pixels from the authors, else the array grid (NA where a sample has no spot table).
+# spatial_x, spatial_y (spatialCoords in BiocSinglet): fullres pixels from the authors, else the array grid (NA where a sample has no spot table).
 .s1_sp_finish <- function(tab, positions) {
     if (identical(positions, "authors")) {
-        tab$.sp_x <- tab$pxl_col_in_fullres
-        tab$.sp_y <- tab$pxl_row_in_fullres
+        tab$spatial_x <- tab$pxl_col_in_fullres
+        tab$spatial_y <- tab$pxl_row_in_fullres
     } else {
-        tab$.sp_x <- as.numeric(tab$array_col)
-        tab$.sp_y <- as.numeric(tab$array_row)
+        tab$spatial_x <- as.numeric(tab$array_col)
+        tab$spatial_y <- as.numeric(tab$array_row)
     }
     tab
 }
@@ -196,7 +196,7 @@
 
 # Columns added to colData (the pixel coordinates stay in the spatial object).
 .s1_sp_coldata <- function(sp) {
-    keep <- c("in_tissue", "in_tissue_source", "array_row", "array_col", "library_id", ".sp_x", ".sp_y")
+    keep <- c("in_tissue", "in_tissue_source", "array_row", "array_col", "library_id", "spatial_x", "spatial_y")
     do.call(rbind, lapply(sp, function(s) s$table[, keep, drop = FALSE]))
 }
 
@@ -205,33 +205,6 @@
     bad <- setdiff(images, c("lowres", "hires"))
     if (length(bad)) stop(sprintf("spatial_images must be \"lowres\" and/or \"hires\", not %s", paste(bad, collapse = ", ")), call. = FALSE)
     images
-}
-
-# ---------------------------------------------------------------------------
-# SpatialExperiment
-# ---------------------------------------------------------------------------
-.s1_sp_to_spe <- function(sce, sp) {
-    if (!requireNamespace("SpatialExperiment", quietly = TRUE)) {
-        stop("load(as = \"spe\") needs the SpatialExperiment package: BiocManager::install(\"SpatialExperiment\")", call. = FALSE)
-    }
-    cd <- SummarizedExperiment::colData(sce)
-    xy <- cbind(pxl_col_in_fullres = as.numeric(cd$.sp_x), pxl_row_in_fullres = as.numeric(cd$.sp_y))
-    cd$.sp_x <- NULL
-    cd$.sp_y <- NULL
-    cd$sample_id <- as.character(cd$gsm_id)
-    SummarizedExperiment::colData(sce) <- cd
-    spe <- SpatialExperiment::toSpatialExperiment(sce, spatialCoords = xy)
-    for (s in sp) {
-        for (im in names(s$images)) {
-            spe <- SpatialExperiment::addImg(spe, imageSource = s$images[[im]], scaleFactor = s$scale[[im]],
-                                             sample_id = s$meta$library_id, image_id = im, load = TRUE)
-        }
-    }
-    md <- S4Vectors::metadata(spe)
-    md$singlet_spatial_parts <- NULL
-    md$spatial <- stats::setNames(lapply(sp, function(s) s$meta), vapply(sp, function(s) s$meta$library_id, ""))
-    S4Vectors::metadata(spe) <- md
-    spe
 }
 
 # ---------------------------------------------------------------------------

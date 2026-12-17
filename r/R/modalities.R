@@ -398,33 +398,32 @@ singlet_read <- function(path, gsm, name) {
 #'   the bundle's canonical gene axis, so the matrix is comparable across
 #'   samples and studies. \code{FALSE} keeps the pipeline's native
 #'   per-feature rows (individual exons and introns), which is what you
-#'   want for feature-resolved work; \code{rowData} then carries
+#'   want for feature-resolved work; the \code{genes} table then carries
 #'   \code{feature_kind} and \code{gene_id}.
 #' @param cells \code{"called"} (default) keeps only barcodes the pipeline
 #'   called as cells. \code{"all"} keeps every barcode including empty
 #'   droplets, the equivalent of a \code{raw_feature_bc_matrix}. Only
 #'   meaningful with \code{gene_level = FALSE}; the gene-level path is
 #'   always restricted to called cells.
-#' @return A \code{SingleCellExperiment} with \code{counts},
+#' @return A \code{\link{singlet_data}} object with \code{counts},
 #'   \code{spliced} and \code{unspliced} assays.
 #'
 #' @examples
 #' \dontrun{
 #' path <- singlet_download("GSE138867")
-#' sce <- singlet_raw_counts(path, "GSM4120733")
-#' assayNames(sce)
-#' identical(sum(assay(sce, "counts")),
-#'           sum(assay(sce, "spliced")) + sum(assay(sce, "unspliced")))
+#' d <- singlet_raw_counts(path, "GSM4120733")
+#' names(d$assays)
+#' identical(sum(d$assays$counts),
+#'           sum(d$assays$spliced) + sum(d$assays$unspliced))
 #'
 #' # keep the native exon/intron feature axis
 #' feat <- singlet_raw_counts(path, "GSM4120733", gene_level = FALSE)
-#' table(rowData(feat)$feature_kind)
+#' table(feat$genes$feature_kind)
 #' }
 #'
 #' @seealso \code{\link{read_singlet}}, \code{\link{singlet_read}}
 #' @export
 singlet_raw_counts <- function(path, gsm, gene_level = TRUE, cells = c("called", "all")) {
-    .require_sce("singlet_raw_counts()")
     cells <- match.arg(cells)
     path <- .bundle_path(path)
     gsm <- as.character(gsm)
@@ -464,7 +463,7 @@ singlet_raw_counts <- function(path, gsm, gene_level = TRUE, cells = c("called",
         keep <- .bundle_keep_cells(barcodes, called, "called", gsm, path)
         spliced <- spliced[, keep, drop = FALSE]
         unspliced <- unspliced[, keep, drop = FALSE]
-        rowdata <- S4Vectors::DataFrame(gene_name = gene_names, row.names = gene_ids)
+        rowdata <- data.frame(gene_id = gene_ids, gene_name = gene_names, row.names = gene_ids, stringsAsFactors = FALSE)
     } else {
         parts <- list(exon = exon, intron = intron)
         parts <- parts[!vapply(parts, is.null, logical(1))]
@@ -499,27 +498,21 @@ singlet_raw_counts <- function(path, gsm, gene_level = TRUE, cells = c("called",
         keep <- .bundle_keep_cells(barcodes, called, cells, gsm, path)
         spliced <- spliced[, keep, drop = FALSE]
         unspliced <- unspliced[, keep, drop = FALSE]
-        rowdata <- S4Vectors::DataFrame(
+        rowdata <- data.frame(
             feature_kind = feature_kind,
             gene_id = sub("_.*$", "", feature_names),
-            row.names = feature_names
+            row.names = feature_names,
+            stringsAsFactors = FALSE
         )
     }
 
     counts <- methods::as(spliced + unspliced, "CsparseMatrix")
-    sce <- SingleCellExperiment::SingleCellExperiment(
-        assays = list(counts = counts, spliced = spliced, unspliced = unspliced),
-        colData = S4Vectors::DataFrame(
-            gsm_id = rep(gsm, ncol(counts)),
-            row.names = colnames(counts)
-        ),
-        rowData = rowdata
-    )
     vocab <- .bundle_feature_vocab(path)
-    S4Vectors::metadata(sce)$reference_build <-
-        if (is.null(vocab$reference_build)) NA_character_ else vocab$reference_build
-    S4Vectors::metadata(sce)$singlet_bundle_path <- path
-    sce
+    md <- list(reference_build = if (is.null(vocab$reference_build)) NA_character_ else vocab$reference_build,
+               singlet_bundle_path = path)
+    .sd_new(list(counts = counts, spliced = spliced, unspliced = unspliced), rowdata,
+            data.frame(gsm_id = rep(gsm, ncol(counts)), row.names = colnames(counts), stringsAsFactors = FALSE),
+            metadata = md)
 }
 
 

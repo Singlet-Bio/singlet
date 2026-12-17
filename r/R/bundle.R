@@ -214,7 +214,7 @@
 # `gsms` restricts the result to those samples (load() passes it for GSM
 # accessions); NULL reads every sample in the manifest. Samples with no
 # usable cells are skipped with a single warning and recorded in
-# metadata(sce)$skipped_samples, a data frame with columns gsm_id and
+# $metadata$skipped_samples, a data frame with columns gsm_id and
 # reason (zero rows when nothing was skipped).
 # ---------------------------------------------------------------------------
 .read_singlet_bundle <- function(path, gsms = NULL) {
@@ -222,7 +222,6 @@
     if (!file.exists(path)) {
         stop(sprintf("no such .singlet file: %s", path))
     }
-    .require_sce("read_singlet()")
 
     extract_dir <- tempfile("singlet_bundle_")
     dir.create(extract_dir)
@@ -335,46 +334,38 @@
     coldata <- do.call(rbind, unname(coldata_rows))
     rownames(coldata) <- colnames(X)
 
-    rowdata <- S4Vectors::DataFrame(gene_name = gene_names)
-    rownames(rowdata) <- gene_ids
-
-    sce <- SingleCellExperiment::SingleCellExperiment(
-        assays = list(counts = X, spliced = spliced, unspliced = unspliced),
-        colData = S4Vectors::DataFrame(coldata, check.names = FALSE),
-        rowData = rowdata
-    )
-
+    genes <- data.frame(gene_id = gene_ids, gene_name = gene_names, row.names = gene_ids, stringsAsFactors = FALSE)
+    dimnames(X) <- dimnames(spliced) <- dimnames(unspliced) <- list(gene_ids, colnames(X))
+    md <- list()
     if (!is.null(manifest)) {
-        S4Vectors::metadata(sce)$manifest <- manifest
+        md$manifest <- manifest
     }
     if (!is.null(study_meta)) {
-        S4Vectors::metadata(sce)$study_meta <- study_meta
+        md$study_meta <- study_meta
     }
-    S4Vectors::metadata(sce)$singlet_bundle_path <- path
-    S4Vectors::metadata(sce)$skipped_samples <- data.frame(
+    md$singlet_bundle_path <- path
+    md$skipped_samples <- data.frame(
         gsm_id = as.character(names(skipped)),
         reason = unname(skipped),
         stringsAsFactors = FALSE
     )
-
-    sce
+    .sd_new(list(counts = X, spliced = spliced, unspliced = unspliced), genes, coldata, metadata = md)
 }
 
 
 # ---------------------------------------------------------------------------
-# read_singlet — read one local .singlet bundle into a SingleCellExperiment.
+# read_singlet — read one local .singlet bundle into a singlet_data object.
 # ---------------------------------------------------------------------------
 
-#' Read a `.singlet` bundle into a SingleCellExperiment
+#' Read a local `.singlet` bundle or study manifest
 #'
-#' Reads a single local `.singlet` bundle (the per-Series distribution unit
+#' Reads a single local `.singlet` bundle (the legacy per-Series distribution unit
 #' of the Singlet atlas) and assembles all of its samples into one combined
-#' \code{\link[SingleCellExperiment:SingleCellExperiment]{SingleCellExperiment}}.
+#' \code{\link{singlet_data}} object.
 #' Gene-level counts are formed by summing spliced and unspliced features for
 #' each gene onto the bundle's canonical gene axis, restricted to called
 #' cells. Per-sample study metadata (series title, tissue, cell type,
-#' disease, protocol, and any enriched fields) is attached to
-#' \code{colData(sce)}.
+#' disease, protocol, and any enriched fields) is added to the cell table.
 #'
 #' This is the file-path workhorse used by \code{\link{load}}. Most users
 #' should call \code{\link{load}} instead, which also accepts GEO accessions
@@ -382,17 +373,17 @@
 #'
 #' Samples with no usable cells (a missing or empty count matrix, or no
 #' called cells) are skipped with a warning instead of failing the whole
-#' study; they are listed in \code{metadata(sce)$skipped_samples}. The
+#' study; they are listed in \code{$metadata$skipped_samples}. The
 #' barcode column of \code{cell_calls.tsv} may be named \code{barcode},
 #' \code{cb}, \code{cell_barcode} or \code{CB}.
 #'
 #' @param path Path to a local `.singlet` file (or to a local .s1 manifest,
 #'   \code{.../s1/m/<GSE>.json}, as returned by \code{\link{download}}).
-#' @return A \code{SingleCellExperiment} with one column per called cell
+#' @return A \code{\link{singlet_data}} object with one column per called cell
 #'   (named \code{<GSM>_<barcode>}) and one row per gene. Assays are
 #'   \code{counts} (exonic + intronic), \code{spliced} (exonic) and
-#'   \code{unspliced} (intronic). \code{colData}
-#'   carries per-sample metadata; \code{metadata(sce)} carries the bundle's
+#'   \code{unspliced} (intronic). The cell table
+#'   carries per-sample metadata; \code{$metadata} carries the bundle's
 #'   parsed \code{manifest} and \code{study_meta}, and
 #'   \code{skipped_samples}, a data frame (\code{gsm_id}, \code{reason}) of
 #'   samples that had no usable cells.
@@ -400,10 +391,10 @@
 #' @examples
 #' \dontrun{
 #' path <- singlet_download("GSE138867")
-#' sce <- read_singlet(path)
-#' sce
-#' table(sce$gsm_id)
-#' S4Vectors::metadata(sce)$skipped_samples
+#' d <- read_singlet(path)
+#' d
+#' table(d$cells$gsm_id)
+#' d$metadata$skipped_samples
 #' }
 #'
 #' @seealso \code{\link{load}}, \code{\link{find}},
