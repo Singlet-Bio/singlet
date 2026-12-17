@@ -243,3 +243,79 @@ def test_cell_types_survive_a_block_of_empty_cells():
     r = CT.annotate_cell_types(X, genes, species="human", method="guide")
     assert (r.node[-CT_CHUNK_PAD:] == 0).all()
     assert CT.row_ranks(sps.csr_matrix((5, 3), dtype=np.float32)).shape == (0,)
+
+
+# ------------------------------------------------------------------------------------------- gating rules of cellguide-v2.1
+def test_unknown_tissue_keeps_compartments_but_no_tissue_bound_leaf():
+    nodes = G.load_nodes()
+    for tissue in (None, "", "Tumor", "fetal", "unknown"):
+        ok = G.allowed_nodes(nodes, tissue)
+        assert {n["id"] for n in nodes if n["parent"] == "root"} <= ok
+        for nid in (
+            "decidual_macrophage",
+            "alveolar_macrophage",
+            "airway_smooth_muscle",
+            "at2_cell",
+        ):
+            assert nid not in ok, (tissue, nid)
+        assert {"t_cell", "monocyte", "fibroblast", "lymphatic_endothelial", "neuron"} <= ok
+    assert "caf" in G.allowed_nodes(nodes, "", "tumor")  # what the text does say still counts
+    assert "alveolar_macrophage" in G.allowed_nodes(nodes, "lung")
+
+
+def test_tissue_words():
+    assert G.tissue_groups("bone marrow") == {"marrow"}  # not bone
+    assert G.tissue_groups("Osteosarcoma") == {"bone_joint"}
+    assert G.tissue_groups("human ependymoma") == {"brain"}
+    assert G.tissue_groups("cerebral organoid") == {"brain", "embryo"}
+    assert G.tissue_groups("Occipital lobe") == {"brain"}
+    assert G.tissue_groups("liver lobe") == {"liver"}
+    assert G.tissue_groups("temporal cortex") == {"brain"}
+    # an organ named only by the diagnosis
+    assert "osteoblast" in G.allowed_nodes(G.load_nodes(), "Tumor", "diagnosis: osteosarcoma")
+
+
+def test_nodes_need_min_markers_to_be_entered():
+    genes = sorted({m for n in G.load_nodes() for m in (n["markers"].get("pos") or {})})
+    g = G.Guide(genes, species="human", tissue="lymph node")
+    lec = g.index["lymphatic_endothelial"]
+    cap = g.index["lymphatic_capillary"]
+    assert (
+        g.n_markers_found[cap] < G.MIN_MARKERS
+    )  # CD200 is all that is left once the lymphatic markers are stripped
+    assert cap not in g.gateable(lec)
+    g1 = G.Guide(genes, species="human", tissue="lymph node", min_markers=1)
+    assert g1.index["lymphatic_capillary"] in g1.gateable(g1.index["lymphatic_endothelial"])
+
+
+def test_lookahead_does_not_lift_a_contradicted_parent():
+    g = G.Guide(
+        ["PTPRC", "PECAM1", "CDH5", "PROX1", "LYVE1", "MMRN1", "CCL21", "TFF3", "PDPN"],
+        tissue="blood",
+    )
+    endo = g.index["endothelial"]
+    lec = g.index["lymphatic_endothelial"]
+    s = np.zeros((2, len(g.nodes)), np.float32)
+    s[:, lec] = 0.8
+    s[0, endo] = -0.08  # PTPRC-positive: the compartment's own markers say no
+    s[1, endo] = 0.0  # no evidence either way (erythroid-like): the child may lift it
+    eff = CT.lookahead(g, s)
+    assert eff[0, endo] == pytest.approx(-0.08)
+    assert eff[1, endo] == pytest.approx(CT.BETA * 0.8)
+
+
+def test_organ_keyed_nodes_take_their_cl_from_the_tissue():
+    def cl(nid, tissue):
+        g = G.Guide(["CD68"], species="human", tissue=tissue)
+        return g.cl[g.index[nid]] if nid in g.index else None
+
+    assert cl("interstitial_macrophage", "lung") == "CL:4033043"  # lung interstitial macrophage
+    assert cl("interstitial_macrophage", "heart") == "CL:0000864"  # tissue-resident macrophage
+    assert cl("splenic_red_pulp_macrophage", "spleen") == "CL:0000874"
+    assert cl("splenic_red_pulp_macrophage", "bone marrow") == "CL:0002476"
+    assert cl("b_marginal_zone", "lymph node") == "CL:0009060"
+    # evaluation maps a truth label of any of the alternatives to the same node
+    full = G.Guide([], species="human", tissue="heart ; lung")
+    tm = EV.TruthMapper(full)
+    j = full.index["interstitial_macrophage"]
+    assert tm("CL:4033043") == j and tm("CL:0000864") != 0

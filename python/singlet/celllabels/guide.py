@@ -199,6 +199,14 @@ TISSUE_GROUPS: Dict[str, List[str]] = {
         "ca1",
         "ca2",
         "ca3",
+        "cerebr",
+        "occipital",
+        "parietal",
+        "frontal lobe",
+        "temporal lobe",
+        "prefrontal",
+        "entorhinal",
+        "cingulate",
         # tumours named after the organ they arise in
         "gliom",
         "glioblastom",
@@ -306,7 +314,8 @@ _PAT = [
     (g, re.compile("|".join(r"\b" + re.escape(k) for k in ks))) for g, ks in TISSUE_GROUPS.items()
 ]
 _BRAIN_STRONG = re.compile(
-    r"brain|cerebr|hippocamp|hypothalam|cerebell|striatum|thalam|neocortex|isocortex|gyrus|forebrain|midbrain"
+    r"brain|cerebr|hippocamp|hypothalam|cerebell|striatum|thalam|neocortex|isocortex|gyrus|forebrain|midbrain|occipital|"
+    r"parietal|frontal lobe|temporal lobe|prefrontal|entorhinal|cingulate|gliom|glioblastom|astrocytom|ependymom|medulloblastom"
 )
 
 
@@ -315,6 +324,8 @@ def tissue_groups(text: Optional[str]) -> Set[str]:
     t = str(text or "").lower()
     if not t or t in ("any", "unknown", "na", "nan", "none"):
         return set()
+    # 'bone marrow' is marrow, not bone: without this, marrow-tagged nodes (red pulp macrophage) were allowed in osteosarcoma
+    t = re.sub(r"\bbone[ _-]+marrow", "marrow", t)
     out = {g for g, p in _PAT if p.search(t)}
     # generic anatomy words ('cortex', 'nucleus', 'ventricle') mean brain only when no other organ is named
     if "brain" in out and (out - {"brain", "embryo", "tumor"}) and not _BRAIN_STRONG.search(t):
@@ -411,6 +422,25 @@ TISSUE_CL: Dict[str, tuple] = {
     "b_marginal_zone": (
         [(r"\bspleen|\bsplenic", "CL:0000845"), (r"\blymph node", "CL:0009060")],
         "CL:0000785",
+    ),
+    # CL:0000874 'splenic red pulp macrophage', CL:0002476 'bone marrow macrophage'; elsewhere 'tissue-resident macrophage'
+    "splenic_red_pulp_macrophage": (
+        [(r"\bspleen|\bsplenic", "CL:0000874"), (r"\bbone marrow|\bmarrow", "CL:0002476")],
+        "CL:0000864",
+    ),
+    # CL:1000275 '... of small intestine', CL:1000280 '... of colon', CL:4047034 '... of stomach'; else 'enteric smooth muscle cell'
+    "intestinal_smooth_muscle": (
+        [
+            (r"\bsmall intestin|\bileum|\bjejunum|\bduodenum", "CL:1000275"),
+            (r"\bcolon|\bcolorectal|\brectum|\bcecum|\bcaecum", "CL:1000280"),
+            (r"\bstomach|\bgastric", "CL:4047034"),
+        ],
+        "CL:0002504",
+    ),
+    # CL:2000044 'brain microvascular endothelial cell'; in retina or spinal cord CL:0002144 'capillary endothelial cell'
+    "brain_capillary_endothelial": (
+        [(r"\bbrain|\bcerebr|\bcortex|\bcortical", "CL:2000044")],
+        "CL:0002144",
     ),
 }
 

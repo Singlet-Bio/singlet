@@ -1,0 +1,62 @@
+{
+ "activated_cd4_t_blood": {
+  "gse": "GSE162086",
+  "gsm": "GSM4932917",
+  "description": "sorted CD154+ (activated) CD4 T cells, peripheral blood",
+  "tissue": "Blood",
+  "disease": "",
+  "species": "human",
+  "n_cells": 250,
+  "n_genes": 1587
+ },
+ "memory_cd4_t_blood": {
+  "gse": "GSE150132",
+  "gsm": "GSM4524029",
+  "description": "memory CD4 T cells, peripheral blood",
+  "tissue": "Blood",
+  "disease": "",
+  "species": "human",
+  "n_cells": 250,
+  "n_genes": 1932
+ },
+ "lymph_node_lymphatic_ec": {
+  "gse": "GSE248214",
+  "gsm": "GSM7908456",
+  "description": "lymph node stromal cells, mostly lymphatic endothelium",
+  "tissue": "Non-Metastatic Lymph Node",
+  "disease": "",
+  "species": "human",
+  "n_cells": 250,
+  "n_genes": 2129
+ },
+ "ependymoma_myeloid": {
+  "gse": "GSE163686",
+  "gsm": "GSM5014460",
+  "description": "ependymoma (brain tumour) sample, mostly myeloid",
+  "tissue": "human ependymoma",
+  "disease": "",
+  "species": "human",
+  "n_cells": 250,
+  "n_genes": 2219
+ },
+ "osteosarcoma": {
+  "gse": "GSE152048",
+  "gsm": "GSM4600968",
+  "description": "osteosarcoma sample",
+  "tissue": "Osteosarcoma",
+  "disease": "",
+  "species": "human",
+  "n_cells": 250,
+  "n_genes": 1782
+ },
+ "heart": {
+  "gse": "GSE217494",
+  "gsm": "GSM6720578",
+  "description": "heart sample with interstitial macrophages",
+  "tissue": "Heart",
+  "disease": "",
+  "species": "human",
+  "n_cells": 250,
+  "n_genes": 2392
+ }
+}
