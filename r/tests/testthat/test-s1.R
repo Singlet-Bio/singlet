@@ -112,44 +112,42 @@ test_that("packs give the gene table and the row -> gene map without string work
 
 test_that("load() of a local manifest reproduces the expected gene-level matrices", {
     root <- skip_if_no_s1()
-    skip_if_not_installed("SingleCellExperiment")
     with_s1_cache({
         mp <- file.path(root, "s1", "m", paste0(GSE, ".json"))
         expect_warning(sce <- load(mp), "skipped 1 of 3")
-        expect_s4_class(sce, "SingleCellExperiment")
-        expect_identical(sort(unique(sce$gsm_id)), c(G1, G3))
+        expect_s3_class(sce, "singlet_data")
+        expect_identical(sort(unique(sce$cells$gsm_id)), c(G1, G3))
         bcs1 <- readLines(file.path(root, sprintf("truth_%s_barcodes.txt", G1)))
-        i1 <- sce$gsm_id == G1
+        i1 <- sce$cells$gsm_id == G1
         expect_identical(colnames(sce)[i1], paste0(G1, "_", bcs1))
-        x1 <- SummarizedExperiment::assay(sce, "counts")[, i1]
+        x1 <- sce$assays[["counts"]][, i1]
         truth <- read_truth(root, G1)
         expect_equal(dim(x1), dim(truth))
         expect_equal(sum(abs(x1 - truth)), 0)
-        sp1 <- SummarizedExperiment::assay(sce, "spliced")[, i1]
+        sp1 <- sce$assays[["spliced"]][, i1]
         expect_equal(sum(abs(sp1 - read_truth(root, G1, "_spliced"))), 0)
-        un1 <- SummarizedExperiment::assay(sce, "unspliced")[, i1]
+        un1 <- sce$assays[["unspliced"]][, i1]
         expect_equal(sum(abs(un1 - read_truth(root, G1, "_unspliced"))), 0)
         # the sample without an intron matrix gets an all-zero unspliced assay (as the legacy reader does)
-        i3 <- sce$gsm_id == G3
-        expect_equal(sum(SummarizedExperiment::assay(sce, "unspliced")[, i3]), 0)
-        expect_equal(sum(abs(SummarizedExperiment::assay(sce, "counts")[, i3] - read_truth(root, G3))), 0)
+        i3 <- sce$cells$gsm_id == G3
+        expect_equal(sum(sce$assays[["unspliced"]][, i3]), 0)
+        expect_equal(sum(abs(sce$assays[["counts"]][, i3] - read_truth(root, G3))), 0)
         expect_identical(rownames(sce)[1:2], strsplit(readLines(file.path(root, "genes.txt"))[1:2], "\t") |> vapply(`[`, "", 1L))
-        sk <- S4Vectors::metadata(sce)$skipped_samples
+        sk <- sce$metadata$skipped_samples
         expect_identical(sk$gsm_id, G2)
         expect_identical(sk$reason, "0 cells called")
-        expect_identical(S4Vectors::metadata(sce)$study_meta$gse_id, GSE)
-        expect_identical(sce$organism[[1L]], "Homo sapiens")
+        expect_identical(sce$metadata$study_meta$gse_id, GSE)
+        expect_identical(sce$cells$organism[[1L]], "Homo sapiens")
     })
 })
 
 test_that("a GSM of the study loads alone; a study without usable cells says why", {
     root <- skip_if_no_s1()
-    skip_if_not_installed("SingleCellExperiment")
     with_s1_cache({
         mp <- file.path(root, "s1", "m", paste0(GSE, ".json"))
         st <- singlet_study(GSE, base = root)
         sce <- singlet:::.s1_read_study(st, G3)
-        expect_identical(unique(sce$gsm_id), G3)
+        expect_identical(unique(sce$cells$gsm_id), G3)
         expect_error(suppressWarnings(singlet:::.s1_read_study(st, G2)), "contained no loadable cells")
     })
 })
@@ -180,24 +178,22 @@ test_that("the codec decodes the same members in feature space and checks digest
 
 test_that("singlet_cells() returns just the cells that satisfy the condition", {
     root <- skip_if_no_s1()
-    skip_if_not_installed("SingleCellExperiment")
     with_s1_cache({
         all1 <- suppressWarnings(singlet:::.s1_read_study(singlet_study(GSE, base = root), G1))
         sub <- singlet_cells(singlet_study(GSE, base = root), n_umi_exon >= 0 & called, samples = G1)
         expect_equal(ncol(sub), ncol(all1))
-        expect_true(all(sub$called))
-        expect_true(all(c("gsm_id", "matrix_column", "n_umi_exon") %in% colnames(SummarizedExperiment::colData(sub))))
+        expect_true(all(sub$cells$called))
+        expect_true(all(c("gsm_id", "matrix_column", "n_umi_exon") %in% colnames(sub$cells)))
         none <- singlet_cells(singlet_study(GSE, base = root), n_umi_exon > 1e12, samples = G1)
         expect_equal(ncol(none), 0L)
         few <- singlet_cells(singlet_study(GSE, base = root), NULL, samples = G1, max_cells = 5)
         expect_equal(ncol(few), 5L)
-        expect_identical(SummarizedExperiment::colData(few)$matrix_column, 1:5)
+        expect_identical(few$cells$matrix_column, 1:5)
     })
 })
 
 test_that("download() mirrors a study and load() then reads the local copy", {
     root <- skip_if_no_s1()
-    skip_if_not_installed("SingleCellExperiment")
     with_s1_cache({
         old <- Sys.getenv("SINGLET_DATA_BASE", unset = NA)
         Sys.setenv(SINGLET_DATA_BASE = root)
@@ -213,12 +209,30 @@ test_that("download() mirrors a study and load() then reads the local copy", {
     })
 })
 
+test_that("download() writes every pack, also those already loaded this session", {
+    root <- skip_if_no_s1()
+    with_s1_cache({
+        withr::local_envvar(SINGLET_DATA_BASE = root)
+        suppressWarnings(load(GSE))  # the packs are now in memory
+        other <- tempfile("singlet_dl_")
+        mp <- download(GSE, cache_dir = other)
+        ref <- file.path(dirname(dirname(mp)), "ref")
+        want <- sub("\\.pack$", "", list.files(file.path(root, "s1", "ref"), pattern = "\\.pack$"))
+        expect_setequal(sub("\\.pack$", "", list.files(ref, pattern = "\\.pack$")), want)
+        expect_true(file.exists(file.path(ref, "index.json")))
+        # a fresh session reads the copy without the source
+        singlet:::.s1_clear_memory()
+        withr::local_envvar(SINGLET_DATA_BASE = tempfile("nowhere_"))
+        d <- suppressWarnings(load(mp, cache_dir = other))
+        expect_equal(ncol(d), 40L + 25L)
+    })
+})
+
 test_that("ranged HTTP reads work against a server that honours Range", {
     skip_if_no_s1()
     url <- Sys.getenv("SINGLET_S1_TEST_URL")
     skip_if(!nzchar(url), "set SINGLET_S1_TEST_URL to a Range-capable server of the test study")
     skip_if_not_installed("curl")
-    skip_if_not_installed("SingleCellExperiment")
     with_s1_cache({
         singlet:::.s1_stats_reset()
         st <- singlet_study(GSE, base = url)
@@ -228,7 +242,7 @@ test_that("ranged HTTP reads work against a server that honours Range", {
         # manifest + pack index + 2 vocabulary packs + one coalesced range per sample
         expect_equal(s$requests, 1L + 1L + 2L + 2L)
         expect_equal(ncol(sce), 65L)
-        x1 <- SummarizedExperiment::assay(sce, "counts")[, sce$gsm_id == G1]
+        x1 <- sce$assays[["counts"]][, sce$cells$gsm_id == G1]
         expect_equal(sum(abs(x1 - read_truth(s1_root(), G1))), 0)
         # a second load of the same study asks only for what it does not have: the objects (packs are cached on disk)
         singlet:::.s1_stats_reset()
@@ -243,7 +257,6 @@ test_that("ranged HTTP reads work against a server that honours Range", {
 
 test_that("load() and singlet_cells() carry the study API's sample facts as factors", {
     root <- skip_if_no_s1()
-    skip_if_not_installed("SingleCellExperiment")
     k562 <- list(sample_kind = "cell_line", tissue_type = "cell line", cell_line = list(list(id = "CVCL_0004", name = "K-562")))
     adj <- list(tissue_type = "tissue", tumor_sample_type = "adjacent normal",
                 disease = list(list(id = "MONDO:0005061", label = "lung adenocarcinoma")))
@@ -251,16 +264,16 @@ test_that("load() and singlet_cells() carry the study API's sample facts as fact
                                     .package = "singlet")
     with_s1_cache({
         sce <- suppressWarnings(singlet:::.s1_read_study(singlet_study(GSE, base = root), c(G1, G3)))
-        cd <- SummarizedExperiment::colData(sce)
+        cd <- sce$cells
         expect_true(all(singlet:::.sample_fact_columns %in% colnames(cd)))
         expect_true(is.factor(cd$tissue_type) && is.factor(cd$cell_line_cellosaurus_id))
         expect_identical(unique(as.character(cd$cell_line[cd$gsm_id == G1])), "K-562")
         expect_true(all(is.na(cd$disease[cd$gsm_id == G1])))
         expect_identical(unique(as.character(cd$disease_ontology_term_id[cd$gsm_id == G3])), "MONDO:0005061")
         sub <- singlet_cells(singlet_study(GSE, base = root), called, samples = G1)
-        expect_identical(unique(as.character(SummarizedExperiment::colData(sub)$tissue_type)), "cell line")
+        expect_identical(unique(as.character(sub$cells$tissue_type)), "cell line")
         off <- suppressWarnings(singlet:::.s1_read_study(singlet_study(GSE, base = root), G1, sample_facts = FALSE))
-        expect_false(any(singlet:::.sample_fact_columns %in% colnames(SummarizedExperiment::colData(off))))
+        expect_false(any(singlet:::.sample_fact_columns %in% colnames(off$cells)))
     })
 })
 
@@ -299,8 +312,8 @@ s1_server_stats <- function(url) jsonlite::fromJSON(rawToChar(curl::curl_fetch_m
 
 # The parts of a load that must not depend on how the bytes were fetched.
 sce_content <- function(sce) {
-    list(cn = colnames(sce), rn = rownames(sce), assays = lapply(SummarizedExperiment::assays(sce), as.matrix),
-         cd = as.data.frame(SummarizedExperiment::colData(sce)), skipped = S4Vectors::metadata(sce)$skipped_samples)
+    list(cn = colnames(sce), rn = rownames(sce), assays = lapply(sce$assays, as.matrix),
+         cd = as.data.frame(sce$cells), skipped = sce$metadata$skipped_samples)
 }
 
 test_that("io_threads is \"auto\" (8 over HTTP, 1 locally) or a whole number of at least 1", {
@@ -315,7 +328,6 @@ test_that("io_threads is \"auto\" (8 over HTTP, 1 locally) or a whole number of 
 
 test_that("io_threads 1 and 8 load the same study over HTTP, and 8 has requests in flight together", {
     root <- skip_if_no_s1()
-    skip_if_not_installed("SingleCellExperiment")
     url <- s1_serve(root, "--delay", "0.05")
     with_s1_cache({
         # the packs, once, so that every read below asks for sample bytes only
@@ -369,7 +381,6 @@ test_that("io_threads 1 and 8 load the same study over HTTP, and 8 has requests 
 
 test_that("a 200 answer whose Content-Range names the requested bytes is a range answer", {
     root <- skip_if_no_s1()
-    skip_if_not_installed("SingleCellExperiment")
     u206 <- s1_serve(root)
     u200 <- s1_serve(root, "--range-status", "200")
     with_s1_cache({
@@ -388,7 +399,6 @@ test_that("a 200 answer whose Content-Range names the requested bytes is a range
 
 test_that("a server that ignores Range is refused, one request at a time or many", {
     root <- skip_if_no_s1()
-    skip_if_not_installed("SingleCellExperiment")
     url <- s1_serve(root, "--ignore-range")
     with_s1_cache({
         for (io in c(1L, 8L)) {
@@ -436,5 +446,25 @@ test_that("download() over HTTP with io_threads 8 mirrors the objects byte for b
             b <- file.path(dirname(dirname(mp)), "s", g, basename(key))
             expect_identical(readBin(b, "raw", file.size(b)), a)
         }
+    })
+})
+
+test_that("singlet_samples() lists the samples and their metadata from the manifest alone", {
+    root <- skip_if_no_s1()
+    with_s1_cache({
+        singlet:::.s1_stats_reset()
+        st <- singlet_study(GSE, base = root, force = TRUE)
+        s <- singlet_samples(st, sample_facts = FALSE)
+        expect_s3_class(s, "data.frame")
+        expect_identical(s$gsm_id, st$gsm_ids)
+        expect_true(all(s$gse_id == GSE))
+        expect_true(all(c("n_cells", "n_barcodes", "median_umi", "size_mb", "modalities", "organism", "geo_tissue") %in% names(s)))
+        expect_true(grepl("counts", s$modalities[s$gsm_id == G1]))
+        expect_false(any(c("tissue_type", "disease") %in% names(s)))
+        # only the manifest was read: no sample bytes
+        expect_identical(singlet:::.s1_stats()$requests, 1L)
+        s2 <- singlet_samples(st)
+        expect_true(all(c("tissue_type", "disease") %in% names(s2)))  # NA: a local study has no study API
+        expect_true(all(is.na(s2$tissue_type)))
     })
 })

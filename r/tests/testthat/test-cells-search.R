@@ -72,7 +72,7 @@ test_that("gather groups cells by study and merges repeated samples", {
             got[[gse]] <<- cols_by_gsm
             gse
         },
-        .combine_sces = function(sces) unlist(sces)
+        .sd_combine = function(ds) unlist(ds)
     )
     out <- singlet_gather(list(list(gsm = "GSM1", columns = c(2L, 0L)), list("GSM3", 1L), list(gsm = "GSM1", columns = 2L),
                                list(gsm = "GSM2", columns = 5L)),
@@ -88,8 +88,7 @@ test_that("gather groups cells by study and merges repeated samples", {
 })
 
 test_that("the cell search hits the live API", {
-    skip_on_cran()
-    skip_if_offline("singlet.bio")
+    skip_if_no_live("singlet.bio")
     skip_if(nzchar(Sys.getenv("SINGLET_OFFLINE")))
     hits <- singlet_search_cells(list(cell_type = "T cell"), limit = 2)
     expect_gt(hits$totals$cells, 0)

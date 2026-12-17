@@ -10,7 +10,7 @@ singlet_fetch_cells(
   where,
   max_cells = 10000L,
   include_low_qc = FALSE,
-  as = c("sce", "seurat"),
+  as = c("data", "seurat"),
   cache_dir = NULL,
   ...
 )
@@ -25,7 +25,7 @@ singlet_cells_slice(
 singlet_gather(
   cells,
   gse = NULL,
-  as = c("sce", "seurat"),
+  as = c("data", "seurat"),
   cache_dir = NULL,
   ...
 )
@@ -41,7 +41,8 @@ be returned.}
 
 \item{include_low_qc}{Also count samples flagged low QC.}
 
-\item{as}{\code{"sce"} (default) or \code{"seurat"}.}
+\item{as}{\code{"data"} (default) for a \code{\link{singlet_data}} object, or \code{"seurat"}. For a
+\code{SingleCellExperiment} use \code{BiocSinglet::fetchCellsSCE()}.}
 
 \item{cache_dir}{Cache directory (see \code{\link{load}}).}
 
@@ -56,14 +57,14 @@ tools \code{get_cells_page} / \code{find_cells} and Python's \code{atlas.gather(
 \item{gse}{Optional named character vector GSM -> GSE; looked up when missing.}
 }
 \value{
-A \code{SingleCellExperiment} (or \code{Seurat}) with one column per cell, \code{colData} as in
+A \code{\link{singlet_data}} object (or \code{Seurat}) with one column per cell, the cell table as in
   \code{\link{singlet_cells}}; or \code{NULL} (invisibly) if nothing matches.
 
 A list: \code{cells}, a list of \code{list(gsm, columns)} with 0-based matrix columns (the form
   \code{\link{singlet_gather}} takes); \code{gse}, a named character vector GSM -> GSE; \code{total}, the cells the filter
   matches; and \code{complete}, whether every matching cell was listed.
 
-A \code{SingleCellExperiment} (or \code{Seurat}); \code{colData$matrix_column} is the 1-based column.
+A \code{\link{singlet_data}} object (or \code{Seurat}); \code{$cells$matrix_column} is the 1-based column.
 }
 \description{
 Pages through \code{/api/cells/slice} (which cells of which samples match \code{where}) and loads just those cells from
@@ -74,14 +75,15 @@ Cells of one organism can be combined; give \code{organism} in \code{where} when
 }
 \examples{
 \donttest{
-if (curl::has_internet() && requireNamespace("SingleCellExperiment", quietly = TRUE)) {
+if (curl::has_internet()) {
   b_cells <- list(cell_type = "B cell", organism = "Homo sapiens", tissue = "blood")
-  sce <- singlet_fetch_cells(b_cells, max_cells = 50)
+  d <- try(singlet_fetch_cells(b_cells, max_cells = 50))
 }
 }
 \donttest{
-if (curl::has_internet() && requireNamespace("SingleCellExperiment", quietly = TRUE)) {
-  sce <- singlet_gather(list(list(gsm = "GSM4728858", columns = c(115L, 175L, 260L))))
+if (curl::has_internet()) {
+  d <- try(singlet_gather(list(list(gsm = "GSM4728858", columns = c(115L, 175L, 260L))),
+                          cache_dir = file.path(tempdir(), "singlet-example")))
 }
 }
 }

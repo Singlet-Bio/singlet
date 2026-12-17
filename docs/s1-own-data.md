@@ -51,14 +51,16 @@ singlet.read_s1(path, *, member="counts", genes=None, dtype=numpy.float32) -> an
 
 ```r
 library(singlet)
-write_s1(m, "pbmc.s1")                 # dgCMatrix or matrix (genes x cells, with dimnames), SingleCellExperiment, Seurat
+write_s1(m, "pbmc.s1")                 # dgCMatrix or matrix (genes x cells, with dimnames), singlet_data, Seurat
 m   <- read_s1("pbmc.s1")              # dgCMatrix
-sce <- load("pbmc.s1")                 # SingleCellExperiment (as = "seurat" for Seurat)
+d   <- singlet_load("pbmc.s1")         # singlet_data: matrices plus cell and gene tables (as = "seurat" for Seurat)
+
+# Bioconductor: BiocSinglet::writeS1(sce, "pbmc.s1") and BiocSinglet::loadSCE("pbmc.s1")
 ```
 
 ```text
 write_s1(x, path, sample_id = "sample", assay = "counts", member = "counts", gene_pack = NULL, threads = 4L)
-read_s1(path, as = c("matrix", "sce", "seurat"), member = "counts", genes = NULL, threads = 4L)
+read_s1(path, as = c("matrix", "data", "seurat"), member = "counts", genes = NULL, threads = 4L, io_threads = "auto")
 ```
 
 - **Orientation.** R matrices are **genes x cells**, the Bioconductor orientation.
@@ -67,8 +69,8 @@ read_s1(path, as = c("matrix", "sce", "seurat"), member = "counts", genes = NULL
   pack's gene table. Exon-level ids are checked against the sha256 of the exon names in the pack header, because the R
   package does not expand exon names. Intron packs have no such hash, so R refers to their gene table only. R's
   `read_s1` does not resolve packs: pass `genes =`.
-- **Inputs.** A `SingleCellExperiment` gives `assay(x, assay)`, and a Seurat object gives layer `assay` of its default
-  assay.
+- **Inputs.** A `singlet_data` object gives `x$assays[[assay]]`, and a Seurat object gives layer `assay` of its default
+  assay. For a `SingleCellExperiment` use `BiocSinglet::writeS1()`.
 - **Encoder.** The R package calls the header-only C++ encoder (`inst/include/singlet/pz2/`) directly, with the options
   the Python binding uses. `r/tests/testthat/test-s1-write.R` and `tests/python/test_s1_write.py` both check one shared
   fixture object: container, header, canonical digest and decoded counts and names.

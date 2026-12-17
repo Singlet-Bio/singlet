@@ -28,22 +28,8 @@
     invisible(TRUE)
 }
 
-.bioc_install_hint <- paste0(
-    "install.packages(\"BiocManager\"); ",
-    "BiocManager::install(c(\"SingleCellExperiment\", ",
-    "\"SummarizedExperiment\", \"S4Vectors\"))"
-)
-
-# Everything needed to build a SingleCellExperiment.
-.require_sce <- function(caller) {
-    .require_namespaces(
-        c("SingleCellExperiment", "SummarizedExperiment", "S4Vectors"),
-        caller, .bioc_install_hint
-    )
-}
-
 .require_seurat <- function(caller) {
-    .require_namespaces("Seurat", caller, "install.packages(\"Seurat\")")
+    .require_namespaces(c("SeuratObject", "Seurat"), caller, "install.packages(\"Seurat\")")
 }
 
 
@@ -125,4 +111,42 @@
                           check.names = FALSE),
         error = function(e) NULL
     )
+}
+
+
+# ---------------------------------------------------------------------------
+# Internal: an optional ceiling on the request rate.
+#
+# options(singlet.max_requests_per_minute = n) (or the environment variable SINGLET_MAX_REQUESTS_PER_MINUTE) spaces every
+# HTTP request to singlet.bio and data.singlet.bio at least 60 / n seconds apart, retries included, and sends them one at a
+# time, so that no minute holds more than n of them. Unset (the default) there is no ceiling.
+# ---------------------------------------------------------------------------
+.singlet_rate <- new.env(parent = emptyenv())
+
+.singlet_rate_limit <- function() {
+    # The option and the environment variable can both be set (a script and the machine it runs on); the stricter wins.
+    env <- Sys.getenv("SINGLET_MAX_REQUESTS_PER_MINUTE", "")
+    n <- c(getOption("singlet.max_requests_per_minute"), if (nzchar(env)) env)
+    n <- suppressWarnings(as.numeric(n))
+    n <- n[!is.na(n) & n > 0]
+    if (length(n) == 0L) NA_real_ else min(n)
+}
+
+# A server on this machine (a test server, a local mirror) is not paced.
+.singlet_local_url <- function(url) {
+    !is.null(url) && grepl("^[a-z]+://(localhost|127\\.0\\.0\\.1|\\[::1\\])([:/]|$)", url, ignore.case = TRUE)
+}
+
+.singlet_throttle <- function(url = NULL) {
+    if (.singlet_local_url(url)) return(invisible(FALSE))
+    n <- .singlet_rate_limit()
+    if (is.na(n)) return(invisible(FALSE))
+    gap <- 60 / n + 0.05
+    last <- .singlet_rate$last
+    if (!is.null(last)) {
+        wait <- last + gap - as.numeric(Sys.time())
+        if (wait > 0) Sys.sleep(wait)
+    }
+    .singlet_rate$last <- as.numeric(Sys.time())
+    invisible(TRUE)
 }

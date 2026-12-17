@@ -22,8 +22,8 @@ test_that("a grid-only sample keeps the array grid and singlet's tissue call", {
     study <- list(gse = "GSE1", samples = list(GSM1 = list(spatial = list(positions = "grid", in_tissue_source = "singlet",
                                                                           files = list(), note = "no positions"))))
     s <- singlet:::.s1_sp_sample(study, "GSM1", tsv, c(1L, 2L, 3L), tsv$barcode)
-    expect_equal(s$table$.sp_x, c(5, 6, 7))
-    expect_equal(s$table$.sp_y, c(0, 1, 2))
+    expect_equal(s$table$spatial_x, c(5, 6, 7))
+    expect_equal(s$table$spatial_y, c(0, 1, 2))
     expect_equal(s$table$in_tissue, c(TRUE, FALSE, TRUE))
     expect_equal(unique(s$table$in_tissue_source), "singlet")
     expect_length(s$images, 0L)
@@ -46,8 +46,8 @@ test_that("author positions are matched by barcode and unmatched spots are NA", 
                   transport = list(kind = "dir", root = root, base = root))
     tsv <- data.frame(array_row = c(0, 1, 2), array_col = c(5, 6, 7), in_tissue = c(0, 0, 1))
     s <- singlet:::.s1_sp_sample(study, "GSM1", tsv, 1:3, c("A-1", "B-1", "C-1"))
-    expect_equal(s$table$.sp_x, c(200, 210, NA))
-    expect_equal(s$table$.sp_y, c(100, 110, NA))
+    expect_equal(s$table$spatial_x, c(200, 210, NA))
+    expect_equal(s$table$spatial_y, c(100, 110, NA))
     expect_equal(s$table$in_tissue, c(TRUE, FALSE, TRUE))  # authors' flag where present, ours for the unmatched spot
     expect_equal(s$table$in_tissue_source, c("authors", "authors", "singlet"))
     expect_length(s$images, 0L)  # no scale factors: nothing to place an image with
@@ -58,52 +58,39 @@ test_that("author positions are matched by barcode and unmatched spots are NA", 
     expect_error(singlet:::.s1_sp_file(study, link$files$tissue_positions), "sha256")
 })
 
-test_that("SpatialExperiment is optional", {
-    skip_if(requireNamespace("SpatialExperiment", quietly = TRUE))
-    expect_error(singlet::load("GSM7998254", as = "spe"), "SpatialExperiment")
+test_that("as = \"spe\" points to BiocSinglet", {
+    expect_error(singlet::load("GSM7998254", as = "spe"), class = "singlet_moved_to_bioc")
 })
 
 # ---- real samples ---------------------------------------------------------------------------------------------------
 
 with_cache <- function() file.path(tempdir(), "singlet-spatial-test")
 
-test_that("GSM7998254 (authors' positions) loads as a SpatialExperiment with its lowres image", {
-    skip_if_offline("data.singlet.bio")
-    skip_if_not_installed("SpatialExperiment")
-    skip_if_not_installed("png")
-    spe <- singlet::load("GSM7998254", as = "spe", cache_dir = with_cache(), modalities = "counts")
-    expect_s4_class(spe, "SpatialExperiment")
-    expect_true(all(spe$sample_id == "GSM7998254"))
-    xy <- SpatialExperiment::spatialCoords(spe)
-    expect_equal(colnames(xy), c("pxl_col_in_fullres", "pxl_row_in_fullres"))
-    matched <- !is.na(xy[, 1])
-    expect_gt(sum(matched), 0.9 * ncol(spe))
-    expect_gt(max(xy[matched, 1]), 1000)  # full-resolution pixels, not the 0-127 grid
-    expect_equal(sum(spe$in_tissue[matched]), 2513L)
-    expect_true(all(spe$in_tissue_source[matched] == "authors"))
-    expect_true(all(c("array_row", "array_col", "library_id") %in% colnames(SummarizedExperiment::colData(spe))))
-    img <- SpatialExperiment::imgData(spe)
-    expect_equal(img$image_id, "lowres")
-    expect_equal(img$scaleFactor, 0.01789122, tolerance = 1e-6)
-    md <- S4Vectors::metadata(spe)$spatial[["GSM7998254"]]
-    expect_equal(md$positions, "authors")
-    expect_equal(md$scalefactors$tissue_lowres_scalef, 0.01789122, tolerance = 1e-6)
-    expect_true(length(md$source_urls) > 0L)
-})
-
-test_that("spatial_images = both gives hires and lowres", {
-    skip_if_offline("data.singlet.bio")
-    skip_if_not_installed("SpatialExperiment")
-    skip_if_not_installed("png")
-    spe <- singlet::load("GSM7998254", as = "spe", cache_dir = with_cache(), modalities = "counts",
-                         spatial_images = c("lowres", "hires"))
-    img <- SpatialExperiment::imgData(spe)
-    expect_setequal(img$image_id, c("lowres", "hires"))
-    expect_equal(img$scaleFactor[img$image_id == "hires"], 0.059637405, tolerance = 1e-6)
+test_that("GSM7998254 (authors' positions) has its spot positions and lowres image with spatial = TRUE", {
+    skip_if_no_live()
+    d <- singlet::load("GSM7998254", spatial = TRUE, cache_dir = with_cache(), modalities = "counts")
+    cd <- d$cells
+    expect_true(all(c("array_row", "array_col", "library_id", "in_tissue", "in_tissue_source", "spatial_x", "spatial_y") %in%
+                    colnames(cd)))
+    matched <- !is.na(cd$spatial_x)
+    expect_gt(sum(matched), 0.9 * nrow(cd))
+    expect_gt(max(cd$spatial_x[matched]), 1000)  # full-resolution pixels, not the 0-127 grid
+    expect_equal(sum(cd$in_tissue[matched]), 2513L)
+    expect_true(all(cd$in_tissue_source[matched] == "authors"))
+    sp <- d$metadata$spatial[["GSM7998254"]]
+    expect_equal(sp$meta$positions, "authors")
+    expect_equal(sp$meta$scalefactors$tissue_lowres_scalef, 0.01789122, tolerance = 1e-6)
+    expect_true(file.exists(sp$images$lowres))
+    expect_equal(unname(sp$scale[["lowres"]]), 0.01789122, tolerance = 1e-6)
+    expect_true(length(sp$meta$source_urls) > 0L)
+    # the default load leaves the spot columns out
+    plain <- singlet::load("GSM7998254", cache_dir = with_cache(), modalities = "counts", sample_facts = FALSE)
+    expect_false("spatial_x" %in% colnames(plain$cells))
+    expect_null(plain$metadata$spatial)
 })
 
 test_that("GSM7998254 as Seurat carries an image with the author coordinates", {
-    skip_if_offline("data.singlet.bio")
+    skip_if_no_live()
     skip_if_not_installed("SeuratObject")
     skip_if_not_installed("Seurat")
     skip_if_not_installed("png")
@@ -115,20 +102,17 @@ test_that("GSM7998254 as Seurat carries an image with the author coordinates", {
 })
 
 test_that("GSM7113330 (hires image only, no positions) keeps the grid and has no images", {
-    skip_if_offline("data.singlet.bio")
-    skip_if_not_installed("SpatialExperiment")
-    spe <- singlet::load("GSM7113330", as = "spe", cache_dir = with_cache(), modalities = "counts")
-    expect_s4_class(spe, "SpatialExperiment")
-    xy <- SpatialExperiment::spatialCoords(spe)
-    expect_equal(unname(xy[, 1]), as.numeric(spe$array_col))
-    expect_equal(unname(xy[, 2]), as.numeric(spe$array_row))
-    expect_true(all(spe$in_tissue_source == "singlet"))
-    expect_equal(nrow(SpatialExperiment::imgData(spe)), 0L)
-    expect_equal(S4Vectors::metadata(spe)$spatial[["GSM7113330"]]$positions, "grid")
+    skip_if_no_live()
+    d <- singlet::load("GSM7113330", spatial = TRUE, cache_dir = with_cache(), modalities = "counts")
+    expect_equal(d$cells$spatial_x, as.numeric(d$cells$array_col))
+    expect_equal(d$cells$spatial_y, as.numeric(d$cells$array_row))
+    expect_true(all(d$cells$in_tissue_source == "singlet"))
+    expect_length(d$metadata$spatial[["GSM7113330"]]$images, 0L)
+    expect_equal(d$metadata$spatial[["GSM7113330"]]$meta$positions, "grid")
 })
 
 test_that("GSM7113330 as Seurat has the grid in meta.data and no image", {
-    skip_if_offline("data.singlet.bio")
+    skip_if_no_live()
     skip_if_not_installed("Seurat")
     obj <- singlet::load("GSM7113330", as = "seurat", cache_dir = with_cache(), modalities = "counts")
     expect_length(SeuratObject::Images(obj), 0L)

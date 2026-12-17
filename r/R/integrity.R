@@ -26,6 +26,7 @@
 # Bytes the server says the file has, or NA when it does not say (or the check
 # cannot be made). Uses a HEAD-style header read, not a second download.
 .singlet_announced_size <- function(url) {
+    .singlet_throttle(url)
     hdrs <- tryCatch(curlGetHeaders(url, redirect = TRUE, verify = TRUE),
                      error = function(e) character())
     if (!length(hdrs)) {

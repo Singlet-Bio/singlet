@@ -15,7 +15,7 @@ singlet_raw_counts(path, gsm, gene_level = TRUE, cells = c("called", "all"))
 the bundle's canonical gene axis, so the matrix is comparable across
 samples and studies. \code{FALSE} keeps the pipeline's native
 per-feature rows (individual exons and introns), which is what you
-want for feature-resolved work; \code{rowData} then carries
+want for feature-resolved work; the \code{genes} table then carries
 \code{feature_kind} and \code{gene_id}.}
 
 \item{cells}{\code{"called"} (default) keeps only barcodes the pipeline
@@ -25,7 +25,7 @@ meaningful with \code{gene_level = FALSE}; the gene-level path is
 always restricted to called cells.}
 }
 \value{
-A \code{SingleCellExperiment} with \code{counts},
+A \code{\link{singlet_data}} object with \code{counts},
   \code{spliced} and \code{unspliced} assays.
 }
 \description{
@@ -38,14 +38,14 @@ lost. This is the single-sample counterpart to
 \examples{
 \dontrun{
 path <- singlet_download("GSE138867")
-sce <- singlet_raw_counts(path, "GSM4120733")
-assayNames(sce)
-identical(sum(assay(sce, "counts")),
-          sum(assay(sce, "spliced")) + sum(assay(sce, "unspliced")))
+d <- singlet_raw_counts(path, "GSM4120733")
+names(d$assays)
+identical(sum(d$assays$counts),
+          sum(d$assays$spliced) + sum(d$assays$unspliced))
 
 # keep the native exon/intron feature axis
 feat <- singlet_raw_counts(path, "GSM4120733", gene_level = FALSE)
-table(rowData(feat)$feature_kind)
+table(feat$genes$feature_kind)
 }
 
 }

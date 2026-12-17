@@ -35,7 +35,6 @@ storex_root <- local({
 skip_if_no_s1x <- function() {
     testthat::skip_if_not_installed("Matrix")
     testthat::skip_if_not_installed("jsonlite")
-    testthat::skip_if_not_installed("SingleCellExperiment")
     r <- storex_root()
     if (is.na(r)) testthat::skip("no store test study with extras: python -P tests/python/_s1_synth.py <dir> --extras")
     r
@@ -105,24 +104,24 @@ test_that("assays and altExps hold the selected modalities with the right values
     with_x_cache({
         st <- singlet_study(X_GSE, base = root)
         sp <- singlet:::.s1_read_study(st, X_G1, modalities = "spliced")
-        expect_identical(SummarizedExperiment::assayNames(sp), "spliced")
+        expect_identical(names(sp$assays), "spliced")
         tr <- Matrix::readMM(file.path(root, sprintf("truth_%s_spliced.mtx", X_G1)))
-        expect_equal(sum(abs(SummarizedExperiment::assay(sp, "spliced") - tr)), 0)
+        expect_equal(sum(abs(sp$assays[["spliced"]] - tr)), 0)
         expect_warning(sce <- singlet:::.s1_read_study(st, c(X_G1, X_G3), modalities = c("counts", "splice_junctions", "psi", "vdj")),
                        "vdj: GSM9000003 have no vdj_gene_usage.1pz")
-        expect_identical(SummarizedExperiment::assayNames(sce), "counts")
-        expect_identical(SingleCellExperiment::altExpNames(sce), c("splice_junctions", "psi", "vdj"))
-        sj <- SummarizedExperiment::assay(SingleCellExperiment::altExp(sce, "splice_junctions"))
+        expect_identical(names(sce$assays), "counts")
+        expect_identical(names(sce$alt), c("splice_junctions", "psi", "vdj"))
+        sj <- sce$alt[["splice_junctions"]]
         expect_equal(ncol(sj), 65L)
         names1 <- readLines(file.path(root, sprintf("truth_%s_sj_names.txt", X_G1)))
         names3 <- readLines(file.path(root, sprintf("truth_%s_sj_names.txt", X_G3)))
         expect_identical(rownames(sj), unique(c(names1, names3)))
-        i1 <- sce$gsm_id == X_G1
+        i1 <- sce$cells$gsm_id == X_G1
         t1 <- Matrix::readMM(file.path(root, sprintf("truth_%s_sj.mtx", X_G1)))
         expect_equal(sum(abs(sj[names1, i1] - t1)), 0)
-        psi <- SummarizedExperiment::assay(SingleCellExperiment::altExp(sce, "psi"))
+        psi <- sce$alt[["psi"]]
         expect_true(all(psi@x > 0 & psi@x <= 1))
-        vdj <- SummarizedExperiment::assay(SingleCellExperiment::altExp(sce, "vdj"))
+        vdj <- sce$alt[["vdj"]]
         expect_equal(sum(vdj[, !i1]), 0)
         expect_gt(sum(vdj[, i1]), 0)
         # without a gene modality the gene axis is empty and the data are in the altExp
@@ -139,7 +138,7 @@ test_that("PSI in R matches the Python reference recipe", {
     with_x_cache({
         st <- singlet_study(X_GSE, base = root)
         sce <- singlet:::.s1_read_study(st, X_G1, modalities = "psi", cell_order = "column")
-        psi <- SummarizedExperiment::assay(SingleCellExperiment::altExp(sce, "psi"))
+        psi <- sce$alt[["psi"]]
         f <- tempfile(fileext = ".mtx")
         top <- normalizePath(testthat::test_path("..", "..", ".."), winslash = "/")
         code <- sprintf(paste(
@@ -171,8 +170,8 @@ test_that("singlet_cells(modalities = ) slices one member", {
         sub <- singlet_cells(st, n_umi_exon > 0 & called, samples = X_G1, modalities = "splice_junctions")
         expect_equal(nrow(sub), 0L)
         expect_equal(ncol(sub), 40L)
-        expect_identical(SingleCellExperiment::altExpNames(sub), "splice_junctions")
-        expect_identical(S4Vectors::metadata(sub)$singlet_s1$modalities, "splice_junctions")
+        expect_identical(names(sub$alt), "splice_junctions")
+        expect_identical(sub$metadata$singlet_s1$modalities, "splice_junctions")
     })
 })
 
@@ -203,7 +202,6 @@ ambient_root <- local({
 test_that("ambient-corrected counts load only on request, never in the default", {
     expect_identical(singlet:::.s1_normalize_modalities("ambient"), "ambient_corrected")
     expect_false("ambient_corrected" %in% singlet:::.s1_normalize_modalities(NULL))
-    testthat::skip_if_not_installed("SingleCellExperiment")
     root <- ambient_root()
     if (is.na(root)) testthat::skip("no ambient test study: python -P tests/python/_s1_synth.py <dir> --ambient")
     with_x_cache({
@@ -214,13 +212,13 @@ test_that("ambient-corrected counts load only on request, never in the default",
         def <- sample_bytes(st, X_G1, NULL)  # packs first
         def <- sample_bytes(st, X_G1, NULL)
         expect_lte(def$bytes, len("exon_counts.1pz", "intron_counts.1pz") + 128)
-        expect_false("ambient_corrected" %in% SummarizedExperiment::assayNames(def$sce))
+        expect_false("ambient_corrected" %in% names(def$sce$assays))
         opt <- sample_bytes(st, X_G1, c("counts", "ambient_corrected"))
         expect_gte(opt$bytes, len("exon_counts.1pz", "intron_counts.1pz", "ambient_corrected_counts.1pz"))
-        expect_identical(SummarizedExperiment::assayNames(opt$sce), c("counts", "ambient_corrected"))
+        expect_identical(names(opt$sce$assays), c("counts", "ambient_corrected"))
         tr <- Matrix::readMM(file.path(root, sprintf("truth_%s_ambient.mtx", X_G1)))
-        expect_equal(sum(abs(SummarizedExperiment::assay(opt$sce, "ambient_corrected") - tr)), 0)
-        expect_equal(sum(abs(SummarizedExperiment::assay(opt$sce, "counts") - SummarizedExperiment::assay(def$sce, "counts"))), 0)
+        expect_equal(sum(abs(opt$sce$assays[["ambient_corrected"]] - tr)), 0)
+        expect_equal(sum(abs(opt$sce$assays[["counts"]] - def$sce$assays[["counts"]])), 0)
         expect_error(singlet:::.s1_read_study(st, X_G3, modalities = "ambient_corrected"), "no requested sample has ambient_corrected")
     })
 })

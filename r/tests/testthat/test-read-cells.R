@@ -19,29 +19,27 @@
 }
 
 test_that("read_cells keeps every gene, stacks parts and joins layers", {
-    skip_if_not_installed("SingleCellExperiment")
     td <- withr::local_tempdir()
     .rc_zip(td, "p1", data.frame(gsm = "GSM1", col = 0), rbind(c(1, 0, 0)))
     .rc_zip(td, "p2", data.frame(gsm = "GSM2", col = 0), rbind(c(0, 0, 0)))
     .rc_zip(td, "s1", data.frame(gsm = "GSM1", col = 0), rbind(c(1, 0, 0)), modality = "spliced")
     .rc_zip(td, "s2", data.frame(gsm = "GSM2", col = 0), rbind(c(0, 0, 0)), modality = "spliced")
-    sce <- read_cells(td)
-    expect_equal(dim(sce), c(3L, 2L))
-    expect_equal(rownames(sce), c("ENSG1", "ENSG2", "ENSG3"))
-    expect_equal(SummarizedExperiment::assayNames(sce), c("counts", "spliced"))
-    expect_equal(sce$n_umi, c(1, 0))
+    d <- read_cells(td)
+    expect_s3_class(d, "singlet_data")
+    expect_equal(dim(d), c(3L, 2L))
+    expect_equal(rownames(d$genes), c("ENSG1", "ENSG2", "ENSG3"))
+    expect_equal(names(d$assays), c("counts", "spliced"))
+    expect_equal(d$cells$n_umi, c(1, 0))
 })
 
 test_that("read_cells adds the group column", {
-    skip_if_not_installed("SingleCellExperiment")
     td <- withr::local_tempdir()
     g <- list(list(name = "KO", cells = list(GSM1 = list(0))), list(name = "WT", cells = list(GSM2 = list(4))))
     .rc_zip(td, "g", data.frame(gsm = c("GSM1", "GSM2"), col = c(0, 4)), rbind(c(1, 0, 0), c(0, 1, 0)), groups = g)
-    expect_equal(read_cells(td)$group, c("KO", "WT"))
+    expect_equal(read_cells(td)$cells$group, c("KO", "WT"))
 })
 
 test_that("read_cells refuses layers from different searches", {
-    skip_if_not_installed("SingleCellExperiment")
     td <- withr::local_tempdir()
     .rc_zip(td, "a", data.frame(gsm = "GSM1", col = 0), rbind(c(1, 0, 0)))
     .rc_zip(td, "b", data.frame(gsm = "GSM9", col = 3), rbind(c(0, 1, 0)), modality = "unspliced")

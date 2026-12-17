@@ -1,5 +1,47 @@
 # singlet (R) — NEWS
 
+## singlet 2.0.0
+
+The first version prepared for CRAN. singlet is now the light client of the atlas, and Bioconductor objects move to a new
+package, BiocSinglet, which builds on this one.
+
+### Breaking changes
+
+- Readers return a `singlet_data` object (`?singlet_data`): `assays` (named list of `dgCMatrix`, genes x cells), `genes` and
+  `cells` (data frames), `alt` (matrices on other feature axes: splice junctions, PSI, V(D)J, ...) and `metadata`. This is the
+  new default of `load()`, `singlet_cells()`, `singlet_fetch_cells()`, `singlet_gather()`, `find_load()`, `read_cells()`,
+  `read_singlet()` and `singlet_raw_counts()`, and `read_s1(as = "data")`. `as = "seurat"` is unchanged.
+- `as = "sce"` and `as = "spe"` moved to BiocSinglet (`loadSCE()`, `loadSPE()`, `cellsSCE()`, `fetchCellsSCE()`,
+  `readCellsSCE()`); asking singlet for them stops with an error (class `singlet_moved_to_bioc`) that names the replacement.
+  SingleCellExperiment, SummarizedExperiment, S4Vectors and SpatialExperiment are no longer suggested.
+- `as_sce()` is replaced by `singlet_dir_data()` (a pipeline output directory as a `singlet_data` object);
+  `BiocSinglet::asSCE()` converts it. `write_s1()` takes a `singlet_data` object; for a SingleCellExperiment use
+  `BiocSinglet::writeS1()`.
+- Visium spot positions are read with `load(spatial = TRUE)` (the default for `as = "seurat"`): the cell table gains
+  `in_tissue`, `in_tissue_source`, `array_row`, `array_col`, `library_id`, `spatial_x` and `spatial_y`, and
+  `$metadata$spatial` holds scale factors and cached image paths.
+- The R package version no longer follows the Python package's.
+
+### New features
+
+- `singlet_samples()`: one row per sample of a study (cells, depth, size, modalities, GEO sample metadata and sample
+  facts), from the manifest alone.
+- `singlet_cache()` and `singlet_cache_clear()` show and clear the cache. `download()` removes copies of earlier sample
+  revisions that the manifest no longer names.
+- `options(singlet.max_requests_per_minute = n)` or `SINGLET_MAX_REQUESTS_PER_MINUTE` caps the request rate to the
+  Singlet hosts for long scripts; there is no cap by default.
+
+### Other changes
+
+- The cache is always `tools::R_user_dir("singlet", "cache")` unless `cache_dir` or `SINGLET_CACHE_DIR` say otherwise; the
+  `~/.singlet/cache` fallback is gone.
+- Examples that use the network run inside `try()` and skip without a connection. Tests that read the live atlas run only
+  with `SINGLET_LIVE_TESTS=1`, never on CRAN.
+- `download()` now writes every vocabulary pack and the pack index into the local copy, also packs already loaded in the
+  session, so the copy loads without the network (it could miss a pack before).
+- The `interop` vignette (Bioconductor workflows on pipeline outputs) was removed; BiocSinglet's vignette covers
+  Bioconductor use.
+
 ## singlet 1.4.14
 
 This release carries loader and catalog features only. The native engine is the same as 1.4.12 and does not include

@@ -91,8 +91,7 @@ test_that("an unresolvable GSM fails with the reason and a way out", {
 })
 
 test_that("GSM4120733 resolves to GSE138867 against the live API", {
-    skip_on_cran()
-    skip_if_offline("singlet.bio")
+    skip_if_no_live("singlet.bio")
     cache <- singlet:::.singlet_gsm_parents
     rm(list = ls(cache, all.names = TRUE), envir = cache)
     expect_identical(suppressMessages(singlet:::.gse_of("GSM4120733")),

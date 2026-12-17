@@ -1,0 +1,139 @@
+name: BiocSinglet check
+
+# R CMD build, R CMD check and BiocCheck of the Bioconductor package in bioc/BiocSinglet, on Bioconductor devel
+# (R devel) on Linux, macOS and Windows. singlet is installed from r/ in this repository first, since BiocSinglet
+# imports it and it is not on CRAN yet.
+#
+# Network use: the vignette and the live tests read the atlas in the Linux job only, capped at 5 requests a minute (the R CMD check
+# workflow's live job takes the other 5 of the 10 allowed). On macOS and Windows BIOCSINGLET_OFFLINE=true builds the
+# vignette without running its live chunks; the offline tests and examples run everywhere.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "bioc/**"
+      - "r/**"
+      - "include/singlet/**"
+      - ".github/workflows/BiocSinglet-check.yml"
+  pull_request:
+    paths:
+      - "bioc/**"
+      - "r/**"
+      - "include/singlet/**"
+      - ".github/workflows/BiocSinglet-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  synth-study:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: |
+          sudo apt-get install -y -qq libzstd-dev
+          python -m pip install --quiet .
+          python -P tests/python/_s1_synth.py "$RUNNER_TEMP/s1study/base"
+          for v in labels extras ambient; do
+            python -P tests/python/_s1_synth.py "$RUNNER_TEMP/s1study/$v" --$v
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: s1study-bioc
+          path: ${{ runner.temp }}/s1study
+          retention-days: 3
+
+  check:
+    needs: synth-study
+    runs-on: ${{ matrix.config.os }}
+    container: ${{ matrix.config.image }}
+    name: ${{ matrix.config.os }} (Bioconductor devel)
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - { os: ubuntu-latest, image: "bioconductor/bioconductor_docker:devel", live: true }
+          - { os: macos-latest }
+          - { os: windows-latest }
+
+    env:
+      R_KEEP_PKG_SOURCE: yes
+      SINGLET_MAX_REQUESTS_PER_MINUTE: "5"
+      BIOCSINGLET_OFFLINE: ${{ matrix.config.live && 'false' || 'true' }}
+      SINGLET_LIVE_TESTS: ${{ matrix.config.live && '1' || '0' }}
+      NOT_CRAN: "true"
+      _R_CHECK_FORCE_SUGGESTS_: "false"
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: r-lib/actions/setup-pandoc@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
+        if: ${{ !matrix.config.image }}
+
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
+        if: ${{ !matrix.config.image }}
+        with:
+          r-version: devel
+
+      # Paths are under the workspace: inside the Linux container ${{ runner.temp }} names the host's directory.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: s1study-bioc
+          path: _ci/s1study
+
+      - name: Environment
+        shell: bash
+        run: |
+          echo "SINGLET_S1_TEST_ROOT=$GITHUB_WORKSPACE/_ci/s1study/base" >> "$GITHUB_ENV"
+          echo "BIOCSINGLET_CACHE=$GITHUB_WORKSPACE/_ci/cache" >> "$GITHUB_ENV"
+
+      - name: Install singlet from r/ and the dependencies
+        shell: Rscript {0}
+        run: |
+          options(repos = c(CRAN = "https://cloud.r-project.org"))
+          if (!requireNamespace("BiocManager", quietly = TRUE)) install.packages("BiocManager")
+          BiocManager::install(version = "devel", ask = FALSE, update = FALSE)
+          print(BiocManager::version())
+          repos <- BiocManager::repositories()
+          install.packages(c("remotes", "rcmdcheck"), repos = repos)
+          remotes::install_deps("r", dependencies = NA, repos = repos, upgrade = "never")
+          install.packages("r", repos = NULL, type = "source")
+          remotes::install_deps("bioc/BiocSinglet", dependencies = TRUE, repos = repos, upgrade = "never")
+          BiocManager::install("BiocCheck", ask = FALSE, update = FALSE)
+          stopifnot(packageVersion("singlet") >= "2.0.0")
+
+      - name: R CMD build
+        shell: bash
+        run: |
+          mkdir -p _ci/build
+          cd _ci/build
+          R CMD build "$GITHUB_WORKSPACE/bioc/BiocSinglet"
+          ls -la
+
+      # The flags Bioconductor's build system uses; the vignette was run by R CMD build above.
+      - name: R CMD check
+        shell: bash
+        run: |
+          cd _ci/build
+          R CMD check --no-vignettes --timings --no-manual BiocSinglet_*.tar.gz
+          if grep -qE "^Status:.*(ERROR|WARNING)" BiocSinglet.Rcheck/00check.log; then exit 1; fi
+
+      - name: BiocCheck
+        shell: bash
+        run: |
+          cd _ci/build
+          Rscript -e 'BiocCheck::BiocCheck(Sys.glob("BiocSinglet_*.tar.gz"), `new-package` = TRUE, `quit-with-status` = TRUE)'
+
+      - name: Upload check results
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: BiocSinglet-${{ matrix.config.os }}-check
+          path: |
+            _ci/build/BiocSinglet.Rcheck
+            _ci/build/BiocSinglet.BiocCheck

@@ -194,6 +194,7 @@
     url <- paste0(tr$base, "/", key)
     last <- NULL
     for (attempt in 0:retries) {
+        .singlet_throttle(url)
         res <- tryCatch(curl::curl_fetch_memory(url, .s1_handle(range, if_none_match)), error = function(e) e)
         if (inherits(res, "error")) {
             last <- conditionMessage(res)
@@ -243,7 +244,9 @@
     total_of <- function(r) if (is.null(r$expect_total)) NA_real_ else r$expect_total
     one <- function(r) guard(.s1_get(tr, r$key, r$range, total_of(r)))
     if (n == 0L) return(list())
-    if (tr$kind != "http" || io_threads <= 1L) return(lapply(reqs, one))
+    # a request-rate ceiling (option singlet.max_requests_per_minute) sends them one at a time
+    paced <- !is.na(.singlet_rate_limit()) && !.singlet_local_url(tr$base)
+    if (tr$kind != "http" || io_threads <= 1L || paced) return(lapply(reqs, one))
     want <- ceiling(io_threads / n)
     parts <- list()
     for (j in seq_len(n)) {
@@ -939,9 +942,9 @@ singlet_study_modalities <- function(x, gsm = NULL) {
 
 .s1_sample_empty <- function(r) is.null(r$exon) && is.null(r$intron) && is.null(r$ambient) && length(r$features) == 0L
 
-# Assays and altExps of the selected modalities from per-sample reads `ok` (each with `ord`, the cell order, and `cn`, the cell
-# names). counts / spliced / unspliced are gene assays; splice_junctions, psi, mt, vdj, atac and gene_activity are altExps (SummarizedExperiment) on
-# the union of the samples' feature names, with empty columns for samples that lack the member.
+# Assays and alt matrices of the selected modalities from per-sample reads `ok` (each with `ord`, the cell order, and `cn`, the
+# cell names). counts / spliced / unspliced are gene assays; splice_junctions, psi, mt, vdj, atac and gene_activity are alt
+# matrices on the union of the samples' feature names, with empty columns for samples that lack the member.
 .s1_assemble <- function(ok, mods, axis, n_genes, explicit) {
     loadNamespace("Matrix")
     ord_cols <- function(m, r) if (identical(r$ord, seq_along(r$ord))) m else m[, r$ord, drop = FALSE]
@@ -989,7 +992,7 @@ singlet_study_modalities <- function(x, gsm = NULL) {
         })
         lacking <- vapply(mats, is.null, NA)
         if (any(lacking)) {
-            warning(sprintf("%s: %s have no %s; their columns of altExp(\"%s\") are empty", k,
+            warning(sprintf("%s: %s have no %s; their columns of the %s matrix are empty", k,
                             paste(vapply(ok[lacking], `[[`, "", "gsm"), collapse = ", "), member, k), call. = FALSE)
         }
         feats <- unique(unlist(lapply(mats, rownames), use.names = FALSE))
@@ -1002,24 +1005,19 @@ singlet_study_modalities <- function(x, gsm = NULL) {
         })
         X <- methods::as(do.call(cbind, blocks), "CsparseMatrix")
         dimnames(X) <- list(feats, cn)
-        alt[[k]] <- SummarizedExperiment::SummarizedExperiment(assays = stats::setNames(list(X), k))
+        alt[[k]] <- X
     }
-    rowdata <- S4Vectors::DataFrame(gene_name = if (length(gene_mods)) axis$gene_name else character(0))
-    rownames(rowdata) <- if (length(gene_mods)) axis$gene_id else character(0)
-    list(assays = assays, alt = alt, rowdata = rowdata, cn = cn, gene_mods = gene_mods)
+    genes <- if (length(gene_mods)) {
+        data.frame(gene_id = axis$gene_id, gene_name = axis$gene_name, row.names = axis$gene_id, stringsAsFactors = FALSE)
+    } else {
+        data.frame(gene_id = character(0), gene_name = character(0), stringsAsFactors = FALSE)
+    }
+    list(assays = assays, alt = alt, genes = genes, cn = cn, gene_mods = gene_mods)
 }
 
-.s1_make_sce <- function(parts, coldata) {
-    assays <- parts$assays
-    if (length(assays) == 0L) {  # no gene modality: an empty gene axis, the data are in altExps
-        assays <- list()
-        sce <- SingleCellExperiment::SingleCellExperiment(assays = assays, colData = S4Vectors::DataFrame(coldata, check.names = FALSE))
-    } else {
-        sce <- SingleCellExperiment::SingleCellExperiment(assays = assays, colData = S4Vectors::DataFrame(coldata, check.names = FALSE),
-                                                          rowData = parts$rowdata)
-    }
-    for (k in names(parts$alt)) SingleCellExperiment::altExp(sce, k) <- parts$alt[[k]]
-    sce
+# The singlet_data object of assembled parts; with no gene modality the gene axis is empty and the data are in `alt`.
+.s1_make_data <- function(parts, coldata) {
+    .sd_new(parts$assays, parts$genes, coldata, parts$alt)
 }
 
 # Order of the selected cells: the legacy reader lists called cells as cell_calls.tsv does (STARsolo: sorted barcodes).
@@ -1036,7 +1034,7 @@ singlet_study_modalities <- function(x, gsm = NULL) {
 
 
 # ---------------------------------------------------------------------------
-# Study -> SingleCellExperiment
+# Study -> singlet_data
 # ---------------------------------------------------------------------------
 .s1_axis <- function(study) {
     v <- .s1_vocab(study, study$packs$exon)
@@ -1055,7 +1053,6 @@ singlet_study_modalities <- function(x, gsm = NULL) {
 .s1_read_study <- function(study, gsms = NULL, cell_order = "legacy", threads = 0L, io_threads = "auto", whole_max = 48 * 1024^2,
                            modalities = NULL, cell_type_level = 2L, cell_type_min_score = 0, include_unvalidated = FALSE,
                            sample_facts = TRUE, spatial = FALSE, spatial_images = "lowres") {
-    .require_sce("load()")
     spatial_images <- .s1_sp_check_images(spatial_images)
     mods <- .s1_normalize_modalities(modalities)
     gene_axis <- any(mods %in% .s1_gene_modalities)
@@ -1119,17 +1116,17 @@ singlet_study_modalities <- function(x, gsm = NULL) {
     }
     coldata <- .sample_facts_factorize(.s1_label_rbind(unname(coldata_rows)))
     rownames(coldata) <- parts$cn
-    sce <- .s1_make_sce(parts, coldata)
-    if (isTRUE(spatial)) S4Vectors::metadata(sce)$singlet_spatial_parts <- lapply(sp, function(s) s[c("meta", "images", "scale", "table", "barcodes")])
-    S4Vectors::metadata(sce)$manifest <- list(
-        schema_version = "2.0", gse_id = study$gse, gsm_ids = names(ok), reference_build = study$reference_build, n_gsms = length(ok),
-        created_at = study$doc$created_at, format = "singlet-s1", rev = study$rev)
-    S4Vectors::metadata(sce)$modalities <- mods
-    if (!is.null(study_meta)) S4Vectors::metadata(sce)$study_meta <- study_meta
-    S4Vectors::metadata(sce)$singlet_bundle_path <- paste0(study$transport$base, "/", if (is.null(study$manifest_key)) sprintf("s1/m/%s.json", study$gse) else study$manifest_key)
-    S4Vectors::metadata(sce)$skipped_samples <- data.frame(
-        gsm_id = as.character(names(skipped)), reason = unname(skipped), stringsAsFactors = FALSE)
-    sce
+    d <- .s1_make_data(parts, coldata)
+    md <- list(
+        manifest = list(schema_version = "2.0", gse_id = study$gse, gsm_ids = names(ok), reference_build = study$reference_build,
+                        n_gsms = length(ok), created_at = study$doc$created_at, format = "singlet-s1", rev = study$rev),
+        modalities = mods)
+    if (!is.null(study_meta)) md$study_meta <- study_meta
+    md$singlet_bundle_path <- paste0(study$transport$base, "/", if (is.null(study$manifest_key)) sprintf("s1/m/%s.json", study$gse) else study$manifest_key)
+    md$skipped_samples <- data.frame(gsm_id = as.character(names(skipped)), reason = unname(skipped), stringsAsFactors = FALSE)
+    if (isTRUE(spatial)) md$spatial <- lapply(sp, function(s) s[c("meta", "images", "scale", "table", "barcodes")])
+    d$metadata <- md
+    d
 }
 
 
@@ -1150,40 +1147,43 @@ singlet_study_modalities <- function(x, gsm = NULL) {
 #' @param where An unevaluated condition on the cell-table columns, e.g. \code{n_umi_exon > 5000 & called}; or a function of
 #'   the cell-table data frame returning a logical vector; or \code{NULL} for every cell.
 #' @param samples GSM accessions to restrict the Series to (default all).
-#' @param columns Columns to keep in \code{colData} (default all; see \code{\link{singlet_labels}}).
+#' @param columns Columns to keep in the cell table (default all; see \code{\link{singlet_labels}}).
 #' @param layers Also return \code{spliced} and \code{unspliced} assays.
 #' @param modalities Which matrices to fetch (default \code{"counts"}, plus the layers with \code{layers = TRUE}); see
 #'   \code{\link{load}}. Only the chunk runs of those members that hold the selected cells are downloaded.
 #' @param max_cells Keep at most this many cells per sample (the largest libraries first).
-#' @param as \code{"sce"} (default) or \code{"seurat"}.
+#' @param as \code{"data"} (default) for a \code{\link{singlet_data}} object, or \code{"seurat"} for a \code{Seurat}
+#'   object (needs the \pkg{Seurat} package). For a \code{SingleCellExperiment} use \code{BiocSinglet::cellsSCE()}.
 #' @param cache_dir Cache directory (see \code{\link{load}}).
 #' @param cell_type_level,cell_type_min_score Deepest level of \code{cell_type} (default 2) and an extra minimum path score for
 #'   it (default 0, none); see \code{\link{singlet_labels}}.
 #' @param include_unvalidated Also keep the columns a default load leaves out: \code{qc_doublet_score} (unvalidated) and the
 #'   donor assignment's doublet calls \code{don_best_doublet}, \code{don_best_singlet} and \code{don_cell_status}.
-#' @param sample_facts Add the structured sample facts of the singlet.bio study API to \code{colData}: \code{tissue_type},
+#' @param sample_facts Add the structured sample facts of the singlet.bio study API to the cell table: \code{tissue_type},
 #'   \code{cell_line}, \code{cell_line_cellosaurus_id}, \code{tumor_sample_type}, \code{disease},
 #'   \code{disease_ontology_term_id}, \code{donor_status} and \code{sample_kind} (factors; \code{NA} where the sample's
 #'   GEO record does not say). Fetched once per study for a study read over HTTP; offline (\code{SINGLET_OFFLINE}), for a
 #'   local study or when the API cannot be reached the columns are absent. See \code{\link{singlet_labels}}.
 #' @param io_threads Range requests in flight at once (see \code{\link{load}}): \code{"auto"} (8 over HTTP, 1 for a local
 #'   study) or a whole number; 1 sends them one at a time.
-#' @return A \code{SingleCellExperiment} (or \code{Seurat}) with one column per selected cell named
-#'   \code{<GSM>_<barcode>}; \code{colData} has \code{gsm_id}, \code{matrix_column} (1-based column in the sample's
-#'   matrix), the per-cell columns (\code{\link{singlet_labels}}) and the sample facts (\code{tissue_type}, \code{disease}, ...).
+#' @return A \code{\link{singlet_data}} object (or \code{Seurat}) with one column per selected cell named
+#'   \code{<GSM>_<barcode>}; its \code{cells} data frame has \code{gsm_id}, \code{matrix_column} (1-based column in the
+#'   sample's matrix), the per-cell columns (\code{\link{singlet_labels}}) and the sample facts (\code{tissue_type},
+#'   \code{disease}, ...).
 #' @examples
 #' \donttest{
-#' if (curl::has_internet() && requireNamespace("SingleCellExperiment", quietly = TRUE)) {
-#'   deep <- singlet_cells("GSE156310", n_umi_exon > 500, samples = "GSM4728858",
-#'                         cache_dir = file.path(tempdir(), "singlet-example"))
+#' if (curl::has_internet()) {
+#'   deep <- try(singlet_cells("GSE156310", n_umi_exon > 500, samples = "GSM4728858",
+#'                             cache_dir = file.path(tempdir(), "singlet-example")))
+#'   if (!inherits(deep, "try-error")) table(deep$cells$cell_type)
 #' }
 #' }
 #' @seealso \code{\link{load}}, \code{\link{singlet_study}}
 #' @export
 singlet_cells <- function(x, where = NULL, samples = NULL, columns = NULL, layers = FALSE, max_cells = NULL,
-                          as = c("sce", "seurat"), cache_dir = NULL, modalities = NULL, cell_type_level = 2L,
+                          as = c("data", "seurat"), cache_dir = NULL, modalities = NULL, cell_type_level = 2L,
                           cell_type_min_score = 0, include_unvalidated = FALSE, sample_facts = TRUE, io_threads = "auto") {
-    as <- match.arg(as)
+    as <- .sd_check_as(as[[1L]], c("data", "seurat"), "singlet_cells()")
     cond <- substitute(where)
     caller <- parent.frame()
     # `where` is normally a bare expression over the cell-table columns; a function or a string are accepted too.
@@ -1198,7 +1198,6 @@ singlet_cells <- function(x, where = NULL, samples = NULL, columns = NULL, layer
         }
         study <- singlet_study(.gse_of(acc, cache = .singlet_cache_dir(cache_dir)), cache_dir = cache_dir)
     }
-    .require_sce("singlet_cells()")
     gsms <- if (is.null(samples)) study$gsm_ids else as.character(samples)
     bad <- setdiff(gsms, study$gsm_ids)
     if (length(bad) > 0L) stop(sprintf("sample(s) %s not in %s", paste(bad, collapse = ", "), study$gse), call. = FALSE)
@@ -1228,7 +1227,11 @@ singlet_cells <- function(x, where = NULL, samples = NULL, columns = NULL, layer
                             io_threads = .s1_io_threads(io_threads, study$transport))
     ok <- Filter(function(r) is.null(r$skipped) && !.s1_sample_empty(r), res)
     if (length(ok) == 0L) {
-        return(SingleCellExperiment::SingleCellExperiment(assays = list(counts = .s1_empty_gene_matrix(n_genes, 0L))))
+        m <- .s1_empty_gene_matrix(n_genes, 0L)
+        dimnames(m) <- list(axis$gene_id, character(0))
+        genes <- data.frame(gene_id = axis$gene_id, gene_name = axis$gene_name, row.names = axis$gene_id, stringsAsFactors = FALSE)
+        return(.sd_new(list(counts = m), genes, data.frame(gsm_id = character(0)),
+                       metadata = list(singlet_s1 = list(gse = study$gse, rev = study$rev, modalities = mods))))
     }
     ok <- lapply(ok, function(r) {
         r$ord <- seq_along(r$sel)
@@ -1247,10 +1250,10 @@ singlet_cells <- function(x, where = NULL, samples = NULL, columns = NULL, layer
           if (length(facts)) .sample_facts_cols(facts[[r$gsm]], n))
     }))))
     rownames(cd) <- cn
-    sce <- .s1_make_sce(parts, cd)
-    S4Vectors::metadata(sce)$singlet_s1 <- list(gse = study$gse, rev = study$rev, modalities = mods)
-    if (as == "seurat") return(.sce_to_seurat(sce))
-    sce
+    d <- .s1_make_data(parts, cd)
+    d$metadata$singlet_s1 <- list(gse = study$gse, rev = study$rev, modalities = mods)
+    if (as == "seurat") return(.sd_to_seurat(d, "singlet_cells(as = \"seurat\")"))
+    d
 }
 
 
@@ -1288,10 +1291,23 @@ singlet_cells <- function(x, where = NULL, samples = NULL, columns = NULL, layer
         }
         file.rename(tmp, dest)
     }
-    for (id in unique(unlist(study$packs))) if (!is.null(id) && nzchar(id)) tryCatch(.s1_pack(study, id), error = function(e) NULL)
+    # copies of earlier revisions of these samples (another digest, so another file name) are no longer named by the manifest
+    for (g in study$gsm_ids) {
+        old <- setdiff(list.files(file.path(root, "s", g), pattern = "\\.s1$"), basename(study$samples[[g]]$key))
+        if (length(old)) unlink(file.path(root, "s", g, old))
+    }
+    # every vocabulary pack on disk in this tree, also one this session already holds in memory, so the copy is complete
+    for (id in unique(unlist(study$packs))) {
+        if (is.null(id) || !nzchar(id)) next
+        tryCatch({
+            raw <- .s1_pack(study, id)
+            f <- file.path(.s1_pack_dir(study), paste0(substr(pz2_sha256_(raw), 1L, 32L), ".pack"))
+            if (!file.exists(f)) writeBin(raw, f)
+        }, error = function(e) NULL)
+    }
     # the pack index too, so a load of the local copy can resolve any pack without the network
     ip <- file.path(.s1_pack_dir(study), "index.json")
-    if (!file.exists(ip) && identical(study$transport$kind, "http")) {
+    if (!file.exists(ip)) {
         tryCatch(writeBin(.s1_get_ref(study$transport, "index.json")$body, ip), error = function(e) NULL)
     }
     mp <- file.path(root, "m", paste0(study$gse, ".json"))
@@ -1324,19 +1340,19 @@ singlet_cells <- function(x, where = NULL, samples = NULL, columns = NULL, layer
 
 # modalities= on a legacy bundle: it has been downloaded whole already, so only the gene assays are subset (with a warning);
 # the feature-level modalities need the .s1 reader and are left out with a warning, never an error.
-.legacy_modalities <- function(sce, modalities) {
-    if (is.null(modalities)) return(sce)
+.legacy_modalities <- function(d, modalities) {
+    if (is.null(modalities)) return(d)
     mods <- .s1_normalize_modalities(modalities)
     warning("this study is read from its legacy .singlet bundle, which is downloaded whole; modalities= only subsets the result",
             call. = FALSE)
-    drop <- setdiff(intersect(SummarizedExperiment::assayNames(sce), .s1_gene_modalities), mods)
-    for (a in drop) SummarizedExperiment::assay(sce, a) <- NULL
+    drop <- setdiff(intersect(names(d$assays), .s1_gene_modalities), mods)
+    d$assays[drop] <- NULL
     other <- setdiff(mods, .s1_gene_modalities)
     if (length(other) > 0L) {
         warning(sprintf("%s: not read from a legacy bundle (use the per-sample study, or read_singlet() members)", paste(other, collapse = ", ")),
                 call. = FALSE)
     }
-    sce
+    d
 }
 
 # A local manifest, .../s1/m/<GSE>.json (its objects are read from the same tree; DUAL: older v2/m/ trees too).

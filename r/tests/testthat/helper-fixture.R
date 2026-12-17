@@ -40,3 +40,11 @@ skip_if_no_fixture <- function() {
     }
     d
 }
+
+# Tests that read the live atlas (singlet.bio, data.singlet.bio) run only when SINGLET_LIVE_TESTS=1, never on CRAN, and only
+# when the host answers. Continuous integration sets it in one job, so the hosts see one test run per push, not one per job.
+skip_if_no_live <- function(host = "data.singlet.bio") {
+    testthat::skip_on_cran()
+    testthat::skip_if_not(identical(Sys.getenv("SINGLET_LIVE_TESTS"), "1"), "set SINGLET_LIVE_TESTS=1 to read the live atlas")
+    testthat::skip_if_offline(host)
+}

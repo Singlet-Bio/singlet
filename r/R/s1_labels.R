@@ -5,7 +5,7 @@
 #' Per-cell labels of .s1 studies
 #'
 #' \code{\link{load}} / \code{singlet_load()} and \code{\link{singlet_cells}} put the per-cell columns of every sample's cells
-#' table into \code{colData}, in front of the GEO sample metadata:
+#' table into the cell table (\code{$cells}; \code{colData} in \pkg{BiocSinglet}), in front of the GEO sample metadata:
 #' \describe{
 #'   \item{\code{cell_type}, \code{cell_type_ontology_term_id}}{Cell Ontology name and id at the default level: the deepest level
 #'     \code{k <= cell_type_level} (default 2) that the labeller's gating reached; with \code{cell_type_min_score > 0} (default 0)

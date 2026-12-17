@@ -1,0 +1,8 @@
+^\.git$
+^\.github$
+^\.gitignore$
+^.*\.Rproj$
+^\.Rproj\.user$
+^.*\.Rcheck$
+^README\.Rmd$
+^export-to-repo\.sh$

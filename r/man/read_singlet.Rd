@@ -2,7 +2,7 @@
 % Please edit documentation in R/bundle.R
 \name{read_singlet}
 \alias{read_singlet}
-\title{Read a `.singlet` bundle into a SingleCellExperiment}
+\title{Read a local `.singlet` bundle or study manifest}
 \usage{
 read_singlet(path)
 }
@@ -11,24 +11,23 @@ read_singlet(path)
 \code{.../s1/m/<GSE>.json}, as returned by \code{\link{download}}).}
 }
 \value{
-A \code{SingleCellExperiment} with one column per called cell
+A \code{\link{singlet_data}} object with one column per called cell
   (named \code{<GSM>_<barcode>}) and one row per gene. Assays are
   \code{counts} (exonic + intronic), \code{spliced} (exonic) and
-  \code{unspliced} (intronic). \code{colData}
-  carries per-sample metadata; \code{metadata(sce)} carries the bundle's
+  \code{unspliced} (intronic). The cell table
+  carries per-sample metadata; \code{$metadata} carries the bundle's
   parsed \code{manifest} and \code{study_meta}, and
   \code{skipped_samples}, a data frame (\code{gsm_id}, \code{reason}) of
   samples that had no usable cells.
 }
 \description{
-Reads a single local `.singlet` bundle (the per-Series distribution unit
+Reads a single local `.singlet` bundle (the legacy per-Series distribution unit
 of the Singlet atlas) and assembles all of its samples into one combined
-\code{\link[SingleCellExperiment:SingleCellExperiment]{SingleCellExperiment}}.
+\code{\link{singlet_data}} object.
 Gene-level counts are formed by summing spliced and unspliced features for
 each gene onto the bundle's canonical gene axis, restricted to called
 cells. Per-sample study metadata (series title, tissue, cell type,
-disease, protocol, and any enriched fields) is attached to
-\code{colData(sce)}.
+disease, protocol, and any enriched fields) is added to the cell table.
 }
 \details{
 This is the file-path workhorse used by \code{\link{load}}. Most users
@@ -37,17 +36,17 @@ and downloads bundles on demand.
 
 Samples with no usable cells (a missing or empty count matrix, or no
 called cells) are skipped with a warning instead of failing the whole
-study; they are listed in \code{metadata(sce)$skipped_samples}. The
+study; they are listed in \code{$metadata$skipped_samples}. The
 barcode column of \code{cell_calls.tsv} may be named \code{barcode},
 \code{cb}, \code{cell_barcode} or \code{CB}.
 }
 \examples{
 \dontrun{
 path <- singlet_download("GSE138867")
-sce <- read_singlet(path)
-sce
-table(sce$gsm_id)
-S4Vectors::metadata(sce)$skipped_samples
+d <- read_singlet(path)
+d
+table(d$cells$gsm_id)
+d$metadata$skipped_samples
 }
 
 }

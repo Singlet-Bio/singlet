@@ -1,37 +1,36 @@
 # SPDX-License-Identifier: MIT
-#' Convert a singlet pipeline directory to a SingleCellExperiment.
+#' Read a singlet pipeline output directory into one object
 #'
-#' Builds a \code{\link[SingleCellExperiment:SingleCellExperiment]{SingleCellExperiment}}
-#' from a singlet pipeline output directory. The primary per-gene matrix
-#' goes into ``assays$counts``; the velocity trio (spliced / unspliced /
+#' Builds a \code{\link{singlet_data}} object from a directory the singlet
+#' pipeline wrote for one sample. The primary per-gene matrix goes into
+#' \code{$assays$counts}; the velocity trio (spliced / unspliced /
 #' ambiguous) become additional assays when present; per-cell TSV sidecars
-#' (``cell_qc_metrics.tsv``, ``cell_cycle_scores.tsv``, etc.) are loaded
-#' into ``colData``; the embedded GEO metadata (``user_kv``) becomes
-#' ``metadata(sce)$singlet``.
+#' (\code{cell_qc_metrics.tsv}, \code{cell_cycle_scores.tsv}, etc.) are loaded
+#' into \code{$cells}; the embedded GEO metadata (\code{user_kv}) becomes
+#' \code{$metadata$singlet}.
 #'
 #' Per-feature matrices with a different axis than the per-gene matrices
-#' (``exon_counts``, ``intron_counts``, ``sj_counts``, ``splice_psi``,
-#' ``mt_heteroplasmy``, ``vdj_gene_usage``) are attached to
-#' ``altExp(sce, name)`` so they stay query-addressable without polluting
-#' the main assay axis.
+#' (\code{exon_counts}, \code{intron_counts}, \code{sj_counts},
+#' \code{splice_psi}, \code{mt_heteroplasmy}, \code{vdj_gene_usage}) are put in
+#' \code{$alt}. \pkg{BiocSinglet}'s \code{asSCE()} turns the result into a
+#' \code{SingleCellExperiment} (with those as \code{altExps}).
 #'
-#' @param path Directory containing the pipeline's ``.1pz`` + TSV files.
-#' @param primary_assay Matrix name to use for ``assays$counts``. Tried in
-#'   order: user value, ``"spliced"``, ``"gene_counts"``, ``"gene_counts_em"``.
-#' @return A \code{SingleCellExperiment}.
+#' @param path Directory containing the pipeline's \code{.1pz} + TSV files.
+#' @param primary_assay Matrix name to use for \code{$assays$counts}. Tried in
+#'   order: user value, \code{"spliced"}, \code{"gene_counts"}, \code{"gene_counts_em"}.
+#' @return A \code{\link{singlet_data}} object.
 #'
 #' @examples
 #' \dontrun{
 #' # A directory the singlet pipeline wrote for one sample
-#' sce <- as_sce("pipeline_out/GSE138867/GSM4120733")
-#' sce
-#' metadata(sce)$singlet[["gsm_id"]]
+#' d <- singlet_dir_data("pipeline_out/GSE138867/GSM4120733")
+#' d
+#' d$metadata$singlet[["gsm_id"]]
 #' }
 #'
+#' @seealso \code{\link{read_singlet_dir}}, \code{\link{as_seurat}}
 #' @export
-as_sce <- function(path, primary_assay = "spliced") {
-    .require_sce("as_sce()")
-
+singlet_dir_data <- function(path, primary_assay = "spliced") {
     dd <- read_singlet_dir(path)
 
     # Pick the primary per-gene assay
@@ -48,11 +47,8 @@ as_sce <- function(path, primary_assay = "spliced") {
     assays_list <- list(counts = X)
     derived_assays <- character(0)
 
-    # Additional per-gene assays (same feature axis).
-    # If a per-gene velocity matrix is missing but its per-feature
+    # Additional per-gene assays (same feature axis). If a per-gene velocity matrix is missing but its per-feature
     # counterpart is present, reconstruct it via aggregate_features_to_gene.
-    # This makes the SCE complete even when the pipeline drops
-    # spliced.1pz / unspliced.1pz to save NFS storage.
     derive_from <- list(spliced = "exon_counts", unspliced = "intron_counts")
     for (nm in c("spliced", "unspliced", "ambiguous", "gene_counts_em")) {
         if (nm == chosen) next
@@ -70,43 +66,35 @@ as_sce <- function(path, primary_assay = "spliced") {
             }
         }
     }
+    assays_list <- lapply(assays_list, function(m) {
+        m <- methods::as(m, "CsparseMatrix")
+        dimnames(m) <- dimnames(X)
+        m
+    })
 
-    # Column data — per-cell sidecar TSVs
     coldata <- .load_cell_sidecars(attr(dd, "path"), colnames(X))
 
-    sce <- SingleCellExperiment::SingleCellExperiment(
-        assays = assays_list,
-        colData = coldata
-    )
-
-    # Alternative experiments — per-feature matrices with a different axis
+    alt <- list()
     for (nm in c("exon_counts", "intron_counts", "sj_counts",
                  "splice_psi", "mt_heteroplasmy", "vdj_gene_usage")) {
-        if (nm %in% names(dd)) {
-            mat <- dd[[nm]]
-            if (ncol(mat) == ncol(X)) {
-                alt <- SingleCellExperiment::SingleCellExperiment(
-                    assays = list(counts = mat)
-                )
-                SingleCellExperiment::altExp(sce, nm) <- alt
-            }
+        if (nm %in% names(dd) && ncol(dd[[nm]]) == ncol(X)) {
+            alt[[nm]] <- dd[[nm]]
         }
     }
 
-    # Embedded GEO metadata
+    md <- list()
     user_kv <- attr(dd, "user_kv")
     if (!is.null(user_kv)) {
-        S4Vectors::metadata(sce)$singlet <- as.list(user_kv)
+        md$singlet <- as.list(user_kv)
     }
-    S4Vectors::metadata(sce)$singlet_primary_assay <- chosen
-    S4Vectors::metadata(sce)$singlet_source_path <- attr(dd, "path")
+    md$singlet_primary_assay <- chosen
+    md$singlet_source_path <- attr(dd, "path")
     if (length(derived_assays) > 0L) {
-        S4Vectors::metadata(sce)$singlet_derived_assays <- derived_assays
+        md$singlet_derived_assays <- derived_assays
     }
-
-    sce
+    genes <- data.frame(gene_id = rownames(X), row.names = rownames(X), stringsAsFactors = FALSE)
+    .sd_new(assays_list, genes, coldata, alt, md)
 }
-
 
 # Internal — load cell_qc_metrics.tsv and friends and align to barcode order.
 .load_cell_sidecars <- function(dir_path, barcodes) {

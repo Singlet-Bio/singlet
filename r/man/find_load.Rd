@@ -7,7 +7,7 @@
 \usage{
 find_load(
   query,
-  as = c("sce", "seurat"),
+  as = c("data", "seurat"),
   level = c("gse", "gsm"),
   limit = 10L,
   cache_dir = NULL
@@ -15,7 +15,7 @@ find_load(
 
 singlet_find_load(
   query,
-  as = c("sce", "seurat"),
+  as = c("data", "seurat"),
   level = c("gse", "gsm"),
   limit = 10L,
   cache_dir = NULL
@@ -24,7 +24,7 @@ singlet_find_load(
 \arguments{
 \item{query}{Free-text search string (see \code{\link{find}}).}
 
-\item{as}{Output class, \code{"sce"} (default) or \code{"seurat"}.}
+\item{as}{Output class, \code{"data"} (default) or \code{"seurat"} (see \code{\link{load}}).}
 
 \item{level}{Accession granularity, \code{"gse"} (default here, since
 whole Series combine cleanly) or \code{"gsm"}.}
@@ -34,7 +34,7 @@ whole Series combine cleanly) or \code{"gsm"}.}
 \item{cache_dir}{Bundle cache directory (see \code{\link{load}}).}
 }
 \value{
-A combined \code{SingleCellExperiment} or \code{Seurat} object, or
+A combined \code{\link{singlet_data}} or \code{Seurat} object, or
   \code{NULL} (invisibly) if the search returns no matches.
 }
 \description{
@@ -44,7 +44,7 @@ the matching accessions to \code{\link{load}}.
 }
 \examples{
 \dontrun{
-sce <- singlet_find_load("microglia from Alzheimer's brain", limit = 5)
+d <- singlet_find_load("microglia from Alzheimer's brain", limit = 5)
 }
 
 }
