@@ -1,23 +1,49 @@
 # SPDX-License-Identifier: MIT
-"""Chromosomal sex per cell from expression, pooled per donor.
+"""Chromosomal sex per cell from expression: measure first, conclude only when the measurements support it.
 
-Evidence per cell: UMIs of XIST (``x``) and summed UMIs of non-PAR chrY genes (``y``). Only these sex-informative UMIs are used,
-and only through their split: in a female cell almost all of them are XIST (fraction ``Q_FEMALE``), in a male cell almost none
-(``Q_MALE``, the floor set by ambient RNA and mapping noise). The absolute rates are not used, because they vary several-fold
-between protocols, cells and nuclei and sequencing depths; and the absence of XIST is not taken as evidence of a Y (shallow cells
-detect neither). A cell's log-likelihood ratio male:female is then ``(y - x) * log(Q_FEMALE / Q_MALE)``, clipped to +-``LLR_CAP``.
+**What is measured** (per cell, and summed per group = the sample, or each donor when genotype demultiplexing found several):
 
-Cells are pooled per group: the donors of the sample when genotype demultiplexing found more than one
-(``donor/donor_assignments.tsv``), otherwise the whole sample. The group's male fraction ``pi`` is fitted by EM over its
-informative cells (Jeffreys prior), and each cell's posterior is ``sigmoid(LLR + logit(pi))``. In a single-sex group every cell,
-including the many with no XIST or chrY UMI at all, inherits the group's sex unless its own evidence is strongly contrary (a
-doublet with another donor, a mislabelled barcode); in a mixed group (pooled donors without demultiplexing) uninformative cells
-stay ambiguous.
+* ``y``: UMIs of the core non-PAR chrY genes (:data:`CHRY_RATE`), as a rate per 10,000 UMIs of the cell or group;
+* ``x``: UMIs of XIST, likewise as a rate.
 
-Labels: ``female`` (PATO:0000383), ``male`` (PATO:0000384), ``ambiguous`` (posterior between ``1 - MIN_POST`` and ``MIN_POST``,
-or substantial XIST and chrY in the same cell). ``score`` is the posterior of the label given (0.5 for 'both present').
-Loss of chrY in ageing blood cells does not flip a male donor's cells: such cells have neither XIST nor chrY, so the group
-decides them.
+**What is concluded** from those rates, against absolute expectations rather than their split:
+
+* a Y chromosome is *present* when the group's chrY rate reaches the rate a Y copy gives (``y_male_min``, the low edge of
+  samples known to be male) and *absent* when it stays at or under the stray rate measured in samples known to be female
+  (``y_stray_max``: ambient RNA, index hopping and reads from the X homologues); between the two the evidence is
+  *intermediate*; when the group is too small to have shown a Y if it had one it is *thin*;
+* XIST is *present* at the rates of an inactive X (``xist_present_min``), *absent* at the stray rates of male samples
+  (``xist_absent_max``), *low* in between.
+
+Then: Y present and no XIST -> ``male``; Y absent and XIST present -> ``female``; XIST present with too little depth to test
+for a Y -> ``female`` only on plenty of XIST. A female call needs XIST at the rate of an inactive X, not merely above the male
+stray rate: male lines that have lost the Y were measured with XIST rates of 0.005 to 0.15 per 10,000, so a trace of XIST next
+to an absent Y is the mirror image of the version-2 failure and is left uncalled. Everything else is **no call** with a reason (``reason`` per cell,
+``groups[g]["reason"]``), because the evidence does not decide it:
+
+* ``no_y_no_xist``: neither a Y nor XIST (nor XIST above the stray rate of known-male samples). Female cells that have lost XIST (common in cancer and pluripotent lines) and male
+  cells that have lost the Y look alike here. The loss of XIST is missing evidence, never evidence for a Y.
+* ``y_intermediate``: a chrY rate above the stray rate but below what a Y gives (partial loss of Y, contamination, ambient
+  RNA from other samples in the run).
+* ``y_and_xist``: a Y and XIST in the same cells (XXY, a male tumour expressing XIST, doublets, contamination).
+* ``thin``: too few UMIs to tell.
+* ``mixed``: cells of both sexes in one group (pooled donors without demultiplexing, grafts, co-cultures): found before any
+  group-level call, from cells whose own evidence is strong. Their cells are called one by one, and the rest are left uncalled.
+
+A group's call is given to its cells, so that cells with no XIST or chrY UMI (most of them, in shallow data) get their donor's
+sex, but only after the group was shown not to be mixed. A cell whose own evidence contradicts its group (XIST in a male
+group, a chrY count no stray rate explains in a female group, or substantial XIST and chrY in the same cell) is
+``ambiguous``.
+
+Label table: ``sex_chrom`` is ``female`` (PATO:0000383), ``male`` (PATO:0000384), ``ambiguous``, or null (no call).
+``sex_score`` is the confidence of the call (null with no call). The measurements and the reason of every group are in
+the per-sample summary.
+
+Version history (``model_version`` names it as ``sex=...``):
+
+* ``xist-chrY-split/2``: the split of XIST against chrY UMIs, with no absolute rate. A female sample that had lost XIST was
+  judged on its stray chrY reads alone and called male (HeLa, T-47D, most MCF-7 and MDA-MB-231 samples, many WA09).
+* ``y-rate-xist/3``: this module.
 """
 
 from __future__ import annotations
@@ -28,9 +54,10 @@ from typing import Dict, Optional, Sequence
 import numpy as np
 import scipy.sparse as sps
 
+MODEL = "y-rate-xist/3"
 PATO = {"female": "PATO:0000383", "male": "PATO:0000384"}
 
-# Non-PAR chrY genes broadly expressed outside the testis. XIST is the X evidence in both species.
+# Non-PAR chrY genes broadly expressed outside the testis, all measured and reported. XIST is the X evidence in both species.
 CHRY = {
     "human": (
         "RPS4Y1",
@@ -46,23 +73,84 @@ CHRY = {
     ),
     "mouse": ("Ddx3y", "Eif2s3y", "Uty", "Kdm5d"),
 }
+# The genes whose rate decides whether a Y is present. ZFY, TXLNGY, NLGN4Y and PRKY are left out: in female samples they
+# carry most of the stray chrY UMIs (reads of their X homologues ZFX, TXLNG, NLGN4X and PRKX), and NLGN4Y and PRKY are
+# barely expressed in many male tissues.
+CHRY_RATE = {
+    "human": ("RPS4Y1", "DDX3Y", "UTY", "KDM5D", "EIF1AY", "USP9Y"),
+    "mouse": ("Ddx3y", "Eif2s3y", "Uty", "Kdm5d"),
+}
 XIST = {"human": ("XIST",), "mouse": ("Xist",)}
 
-Q_FEMALE = 0.97  # fraction of sex-informative UMIs that are XIST in a female cell
-Q_MALE = 0.03  # ... in a male cell
-LLR_CAP = 6.0
-MIN_POST = 0.9
-EM_ITERS = 50
+
+@dataclass(frozen=True)
+class SexThresholds:
+    """Absolute expectations, in UMIs per 10,000 UMIs. Set on the training studies of the truth panel
+    (``tests/python/data/sex_truth``); see ``scripts/sex_truth_panel.py fit``."""
+
+    y_male_min: float  # the lowest chrY rate a Y copy gives (low end of known-male groups)
+    y_stray_max: float  # the highest stray chrY rate of known-female groups
+    xist_present_min: float  # XIST rate of an inactive X (low end of known-female groups with XIST)
+    xist_absent_max: float  # the highest stray XIST rate of known-male groups
+    min_expected_y: float = (
+        20.0  # a group can show a Y only if a Y would give at least this many UMIs
+    )
+    min_xist_umis: int = 20  # UMIs of XIST needed to call it present
+    min_xist_umis_thin: int = 200  # ... to call a group female without a test for the Y
+    # mixed groups: a cell's own evidence
+    cell_y_min: int = 2  # chrY UMIs of a male cell
+    cell_xist_min: int = 3  # XIST UMIs of a female cell
+    cell_p_stray: float = (
+        1e-3  # a male cell's chrY count must be this unlikely under the stray rate
+    )
+    mixed_min_frac: float = 0.05  # each sex's share of the cells with own evidence
+    mixed_min_cells: int = 20  # ... and the fewest cells of each
+    mixed_excess: float = 5.0  # ... and this many times what stray rates explain
+
+
+#: Fitted on the training studies of the truth panel (``python scripts/sex_truth_panel.py fit``, which documents the procedure).
+#: Each is a rate per 10,000 UMIs. Known-male samples that have a Y run at a chrY rate of 2.7 to 9.3 (median 5.4) and
+#: known-female samples that express XIST at 0.0002 to 0.05 (median 0.002), so the band from 0.096 to 1.0 between them is wide,
+#: and a group that falls in it is left uncalled rather than pushed to the nearer side. Changing these means re-running the fit
+#: and re-recording the panel baseline (``tests/python/data/sex_truth/panel.json``).
+THRESHOLDS = {
+    "human": SexThresholds(
+        y_male_min=1.0, y_stray_max=0.096, xist_present_min=1.1, xist_absent_max=0.013
+    ),
+    # Not validated: the atlas has no mouse samples yet. The human rates are used until a mouse truth panel exists.
+    "mouse": SexThresholds(
+        y_male_min=1.0, y_stray_max=0.096, xist_present_min=1.1, xist_absent_max=0.013
+    ),
+}
+SCORE_CAP = 0.999
+
+
+@dataclass
+class SexEvidence:
+    """Per-cell measurements: total UMIs, XIST UMIs, core chrY UMIs (:data:`CHRY_RATE`) and all chrY UMIs (:data:`CHRY`)."""
+
+    umis: np.ndarray
+    xist: np.ndarray
+    y: np.ndarray
+    y_all: np.ndarray
 
 
 @dataclass
 class SexResult:
-    label: np.ndarray  # per cell: 'female' | 'male' | 'ambiguous'
-    score: np.ndarray  # posterior of the label (float32)
-    p_male: np.ndarray  # per-cell posterior P(male)
+    label: np.ndarray  # per cell: 'female' | 'male' | 'ambiguous' | None (no call)
+    score: np.ndarray  # confidence of the label (float32, NaN with no call)
+    reason: np.ndarray  # per cell: why it has its label ('group', 'own_evidence', 'contrary_evidence', or a no-call reason)
     groups: Dict[str, dict] = field(
         default_factory=dict
-    )  # per group: call, pi_male, n_cells, n_informative, xist_umis, chry_umis
+    )  # per group: measurements, statuses, call, reason
+
+    @property
+    def p_male(self) -> np.ndarray:  # DUAL: the 0.2 attribute; NaN where there is no call
+        return np.where(
+            self.label == "male",
+            self.score,
+            np.where(self.label == "female", 1 - self.score, np.nan),
+        ).astype(np.float32)
 
 
 def _genes_index(gene_names: Sequence[str], wanted: Sequence[str]) -> np.ndarray:
@@ -70,34 +158,221 @@ def _genes_index(gene_names: Sequence[str], wanted: Sequence[str]) -> np.ndarray
     return np.array([j for j, g in enumerate(gene_names) if str(g).upper() in up], np.int64)
 
 
-def sex_evidence(X, gene_names: Sequence[str], species: str = "human"):
-    """(x, y) per cell: XIST UMIs and chrY UMIs."""
+def _colsum(X: sps.csr_matrix, idx: np.ndarray) -> np.ndarray:
+    if not len(idx):
+        return np.zeros(X.shape[0])
+    return np.asarray(X[:, idx].sum(1)).ravel().astype(np.float64)
+
+
+def measure(X, gene_names: Sequence[str], species: str = "human") -> SexEvidence:
+    """Per-cell sex evidence from a cells x genes count matrix (raw UMIs, every gene, so that row sums are the cells' UMIs)."""
+    if species not in CHRY:
+        raise ValueError(f"no sex genes for species {species!r}")
     X = sps.csr_matrix(X)
-    xi = _genes_index(gene_names, XIST[species])
-    yi = _genes_index(gene_names, CHRY[species])
-    x = np.asarray(X[:, xi].sum(1)).ravel().astype(np.float64) if len(xi) else np.zeros(X.shape[0])
-    y = np.asarray(X[:, yi].sum(1)).ravel().astype(np.float64) if len(yi) else np.zeros(X.shape[0])
-    return x, y
+    return SexEvidence(
+        umis=np.asarray(X.sum(1)).ravel().astype(np.float64),
+        xist=_colsum(X, _genes_index(gene_names, XIST[species])),
+        y=_colsum(X, _genes_index(gene_names, CHRY_RATE[species])),
+        y_all=_colsum(X, _genes_index(gene_names, CHRY[species])),
+    )
 
 
-def _sigmoid(z):
-    return 1.0 / (1.0 + np.exp(-z))
+def sex_evidence(X, gene_names: Sequence[str], species: str = "human"):
+    """(x, y) per cell: XIST UMIs and core chrY UMIs. DUAL: the 0.2 helper."""
+    e = measure(X, gene_names, species)
+    return e.xist, e.y
 
 
-def _fit_pi(llr: np.ndarray) -> float:
-    """Male fraction of a group from its informative cells' LLRs (EM, Jeffreys prior)."""
-    if len(llr) == 0:
-        return 0.5
-    pi = 0.5
-    for _ in range(EM_ITERS):
-        p = _sigmoid(llr + np.log(pi / (1 - pi)))
-        new = (p.sum() + 0.5) / (len(llr) + 1.0)
-        new = float(np.clip(new, 1e-4, 1 - 1e-4))
-        if abs(new - pi) < 1e-7:
-            pi = new
-            break
-        pi = new
-    return pi
+# ----------------------------------------------------------------------------------------------------------- Poisson helpers
+def _pois_sf(k: np.ndarray, mu: np.ndarray) -> np.ndarray:
+    """P(Poisson(mu) >= k)."""
+    from scipy.stats import poisson
+
+    return poisson.sf(np.asarray(k) - 1, np.maximum(mu, 1e-12))
+
+
+def _pois_llr(k: float, mu1: float, mu0: float) -> float:
+    """log P(k | mu1) - log P(k | mu0)."""
+    mu1, mu0 = max(mu1, 1e-12), max(mu0, 1e-12)
+    return float(k * np.log(mu1 / mu0) - (mu1 - mu0))
+
+
+def _score(llr: float) -> float:
+    return float(min(SCORE_CAP, 1.0 / (1.0 + np.exp(-llr))))
+
+
+# ----------------------------------------------------------------------------------------------------------- group decision
+def y_status(y: float, umis: float, t: SexThresholds) -> str:
+    """'present' | 'absent' | 'intermediate' | 'thin' for a group's chrY UMIs over its total UMIs."""
+    e = umis / 1e4
+    if e * t.y_male_min < t.min_expected_y:
+        # too small to show a Y; a rate this far above the stray ceiling still counts as present
+        return "present" if y >= t.min_expected_y and y / max(e, 1e-12) >= t.y_male_min else "thin"
+    r = y / e
+    if r >= t.y_male_min:
+        return "present"
+    if r <= t.y_stray_max:
+        return "absent"
+    return "intermediate"
+
+
+def xist_status(x: float, umis: float, t: SexThresholds) -> str:
+    """'present' | 'absent' | 'low' | 'thin'."""
+    e = umis / 1e4
+    r = x / max(e, 1e-12)
+    if x >= t.min_xist_umis and r >= t.xist_present_min:
+        return "present"
+    if e * t.xist_present_min < t.min_xist_umis:
+        return "thin"
+    return "absent" if r <= t.xist_absent_max else "low"
+
+
+def _cell_own(ev: SexEvidence, sel: np.ndarray, t: SexThresholds):
+    """Cells whose own evidence is strong: male (a chrY count no stray rate explains, no XIST) and female (XIST, no chrY)."""
+    u, x, y = ev.umis[sel], ev.xist[sel], ev.y[sel]
+    p_stray = _pois_sf(y, u / 1e4 * t.y_stray_max)
+    male = (y >= t.cell_y_min) & (p_stray < t.cell_p_stray) & (x == 0)
+    female = (x >= t.cell_xist_min) & (y == 0)
+    # what stray rates alone would produce in a one-sex group: at most cell_p_stray of the cells pass the male test (it is a
+    # tail test at that level), and the female test passes where stray XIST reaches cell_xist_min
+    e_male = t.cell_p_stray * len(u)
+    e_female = float(_pois_sf(t.cell_xist_min, u / 1e4 * t.xist_absent_max).sum())
+    return male, female, e_male, e_female
+
+
+def decide_group(ev: SexEvidence, sel: np.ndarray, t: SexThresholds) -> dict:
+    """Measurements, statuses, call and reason of one group of cells."""
+    u, x, y = float(ev.umis[sel].sum()), float(ev.xist[sel].sum()), float(ev.y[sel].sum())
+    e = u / 1e4
+    male_c, female_c, e_male, e_female = _cell_own(ev, sel, t)
+    nm, nf = int(male_c.sum()), int(female_c.sum())
+    n_own = max(nm + nf, 1)
+    mixed = (
+        min(nm, nf) >= t.mixed_min_cells
+        and min(nm, nf) / n_own >= t.mixed_min_frac
+        and nm >= t.mixed_excess * max(e_male, 1.0)
+        and nf >= t.mixed_excess * max(e_female, 1.0)
+    )
+    ys, xs = y_status(y, u, t), xist_status(x, u, t)
+    g = dict(
+        n_cells=int(sel.sum()),
+        umis=int(u),
+        xist_umis=int(x),
+        chry_umis=int(y),
+        chry_all_umis=int(ev.y_all[sel].sum()),
+        y_rate=round(y / max(e, 1e-12), 4),
+        xist_rate=round(x / max(e, 1e-12), 4),
+        y_status=ys,
+        xist_status=xs,
+        cells_own_male=nm,
+        cells_own_female=nf,
+        mixed=bool(mixed),
+    )
+    call, reason = call_from_status(ys, xs, x, t, mixed=mixed)
+    llr_m = _pois_llr(
+        y, e * t.y_male_min, e * t.y_stray_max
+    )  # >0: a Y explains the chrY UMIs better than stray reads
+    score = None
+    if call == "male":
+        score = _score(llr_m)
+    elif call == "female":
+        score = _score(-llr_m) if reason == "xist_present_y_absent" else _score(np.log(max(x, 2.0)))
+    g.update(call=call, reason=reason, score=None if score is None else round(score, 4))
+    return g
+
+
+def call_from_status(
+    y_state: str, xist_state: str, xist_umis: float, t: SexThresholds, *, mixed: bool = False
+):
+    """``(call, reason)`` from the two statuses: the whole decision table, in one place, so that the labeller, the threshold
+    fit and the C++ caller cannot drift apart."""
+    if mixed:
+        return None, "mixed"
+    if y_state == "present":
+        if xist_state == "present":
+            return (
+                None,
+                "y_and_xist",
+            )  # a Y and an inactive X at once: XXY, a tumour expressing XIST, two samples mixed
+        return "male", "y_present"
+    if y_state == "absent":
+        if xist_state == "present":
+            return "female", "xist_present_y_absent"
+        # A female call needs XIST at the rate of an inactive X. Male samples that have lost the Y carry traces of XIST, so
+        # a trace next to an absent Y is the mirror image of the version-2 failure and is left uncalled.
+        return None, "no_y_no_xist"
+    if y_state == "intermediate":
+        return None, "y_intermediate"
+    if xist_state == "present" and xist_umis >= t.min_xist_umis_thin:
+        return (
+            "female",
+            "xist_present_y_untested",
+        )  # too few UMIs to test for a Y, but plenty of XIST
+    return None, "thin"
+
+
+# ----------------------------------------------------------------------------------------------------------- per cell
+def call_sex_from_evidence(
+    ev: SexEvidence,
+    *,
+    species: str = "human",
+    groups: Optional[Sequence[Optional[str]]] = None,
+    thresholds: Optional[SexThresholds] = None,
+) -> SexResult:
+    """Per-cell sex from measured evidence. ``groups``: donor label per cell ('' or None for cells not assigned to a donor:
+    they are called on their own evidence only); None = the whole sample is one group."""
+    t = thresholds or THRESHOLDS[species]
+    m = len(ev.umis)
+    g = (
+        np.array(["sample"] * m, dtype=object)
+        if groups is None
+        else np.array([s or "" for s in groups], dtype=object)
+    )
+    label = np.full(m, None, dtype=object)
+    score = np.full(m, np.nan, np.float32)
+    reason = np.full(m, "unassigned", dtype=object)
+    out: Dict[str, dict] = {}
+    u, x, y = ev.umis, ev.xist, ev.y
+    for s in sorted({v for v in g if v}):
+        sel = g == s
+        d = decide_group(ev, sel, t)
+        out[s] = d
+        idx = np.flatnonzero(sel)
+        if d["call"] is not None:
+            label[idx] = d["call"]
+            score[idx] = d["score"]
+            reason[idx] = "group"
+        else:
+            reason[idx] = d["reason"]
+        if d["mixed"]:
+            male_c, female_c, _, _ = _cell_own(ev, sel, t)
+            label[idx[male_c]], reason[idx[male_c]] = "male", "own_evidence"
+            label[idx[female_c]], reason[idx[female_c]] = "female", "own_evidence"
+            p = _pois_sf(y[idx[male_c]], u[idx[male_c]] / 1e4 * t.y_stray_max)
+            score[idx[male_c]] = np.clip(1 - p, 0, SCORE_CAP)
+            score[idx[female_c]] = np.clip(
+                1 - _pois_sf(x[idx[female_c]], u[idx[female_c]] / 1e4 * t.xist_absent_max),
+                0,
+                SCORE_CAP,
+            )
+    # cells outside any donor: own evidence only
+    un = np.flatnonzero(g == "")
+    if len(un):
+        male_c, female_c, _, _ = _cell_own(ev, g == "", t)
+        label[un[male_c]], reason[un[male_c]] = "male", "own_evidence"
+        label[un[female_c]], reason[un[female_c]] = "female", "own_evidence"
+        score[un[male_c | female_c]] = 0.9
+    # contrary evidence: a cell whose own counts contradict its label, or that carries both
+    p_stray = _pois_sf(y, u / 1e4 * t.y_stray_max)
+    y_strong = (y >= max(t.cell_y_min, 3)) & (p_stray < t.cell_p_stray)
+    x_strong = x >= t.cell_xist_min
+    contrary = ((label == "male") & x_strong) | ((label == "female") & y_strong)
+    both = (x >= 2) & (y >= 2) & (np.minimum(x, y) >= 0.25 * np.maximum(x, y))
+    amb = (contrary | (both & (label != None))) & (label != None)  # noqa: E711
+    label[amb] = "ambiguous"
+    score[amb] = 0.5
+    reason[amb] = "contrary_evidence"
+    return SexResult(label=label, score=score, reason=reason, groups=out)
 
 
 def call_sex(
@@ -106,44 +381,12 @@ def call_sex(
     *,
     species: str = "human",
     groups: Optional[Sequence[Optional[str]]] = None,
+    thresholds: Optional[SexThresholds] = None,
 ) -> SexResult:
-    """Per-cell sex. ``groups``: donor label per cell ('' or None for cells not assigned to a donor, which use the pooled
-    fraction of the whole sample); None = the whole sample is one group."""
+    """Per-cell sex of a cells x genes count matrix. ``groups``: donor label per cell ('' or None for cells not assigned to a
+    donor); None = the whole sample is one group."""
     if species not in CHRY:
         raise ValueError(f"no sex genes for species {species!r}")
-    x, y = sex_evidence(X, gene_names, species)
-    m = len(x)
-    llr = np.clip((y - x) * np.log(Q_FEMALE / Q_MALE), -LLR_CAP, LLR_CAP)
-    inf = (x + y) > 0
-    g = (
-        np.array(["sample"] * m, dtype=object)
-        if groups is None
-        else np.array([s or "" for s in groups], dtype=object)
+    return call_sex_from_evidence(
+        measure(X, gene_names, species), species=species, groups=groups, thresholds=thresholds
     )
-    pi_all = _fit_pi(llr[inf])
-    prior = np.full(m, pi_all)
-    out_groups: Dict[str, dict] = {}
-    for s in sorted({v for v in g if v}):
-        sel = g == s
-        pi = _fit_pi(llr[sel & inf])
-        prior[sel] = pi
-        call = "male" if pi >= MIN_POST else ("female" if pi <= 1 - MIN_POST else "ambiguous")
-        out_groups[s] = dict(
-            call=call,
-            pi_male=pi,
-            n_cells=int(sel.sum()),
-            n_informative=int((sel & inf).sum()),
-            xist_umis=int(x[sel].sum()),
-            chry_umis=int(y[sel].sum()),
-        )
-    p = _sigmoid(llr + np.log(prior / (1 - prior)))
-    label = np.where(
-        p >= MIN_POST, "male", np.where(p <= 1 - MIN_POST, "female", "ambiguous")
-    ).astype(object)
-    both = (x >= 2) & (y >= 2) & (np.minimum(x, y) >= 0.25 * np.maximum(x, y))
-    label[both] = "ambiguous"
-    score = np.where(
-        label == "male", p, np.where(label == "female", 1 - p, np.maximum(p, 1 - p))
-    ).astype(np.float32)
-    score[both] = 0.5
-    return SexResult(label=label, score=score, p_male=p.astype(np.float32), groups=out_groups)

@@ -45,8 +45,11 @@
 #'
 #' \strong{Accuracy}: cell type per-study accuracy against CELLxGENE author labels is 0.84 at level 1,
 #' 0.75 at level 2, 0.43 at level 3 and 0.32 at level 4, so levels 3+ are previews; the score ranks calls and is optimistic above
-#' 0.9. Sex agrees with GEO metadata for 153 of 156 called samples (98.1\%). Ancestry is continental (HANCESTRO), for human donors
-#' with coverage only (under 2\% of cells).
+#' 0.9. Sex (label version 3) is called only where the evidence supports it and is \code{NA} otherwise: against samples whose sex
+#' is known from outside the reads it calls 65\% of samples and is right on 94\% of those on a truth panel enriched in cell
+#' lines, 96\% on the studies held out of the threshold fit (version 2, published before 2026-12, called 91\% of that panel and
+#' was right on 82\%, its errors concentrated in female cell lines: 44\% accuracy on female Cellosaurus lines). Ancestry is continental (HANCESTRO) and
+#' donor-level: it describes the donor, not the cell, and abstains where the genotype evidence does not support a call.
 #'
 #' \strong{Hidden by default:} a default load returns uncorrected counts with their labels and QC. It leaves out
 #' \code{qc_doublet_score} (unvalidated) and the donor assignment's doublet calls (\code{don_best_doublet},

@@ -114,10 +114,70 @@ def test_sex_pooled_per_donor():
     r = SX.call_sex(X, genes, groups=donors)
     assert r.groups["donor0"]["call"] == "female" and r.groups["donor1"]["call"] == "male"
     assert (r.label[:300] == "female").mean() > 0.97 and (r.label[300:] == "male").mean() > 0.97
-    # without donor labels, a mixed sample is left to each cell's own evidence
+    # without donor labels, a mixed sample gets no group call; cells are called on their own evidence or not at all
     r2 = SX.call_sex(X, genes)
-    assert r2.groups["sample"]["call"] == "ambiguous"
-    assert (r2.label[:300] != "male").mean() > 0.9 and (r2.label[300:] != "female").mean() > 0.9
+    assert r2.groups["sample"]["call"] is None and r2.groups["sample"]["reason"] == "mixed"
+    assert (r2.label[:300] != "male").mean() > 0.97 and (r2.label[300:] != "female").mean() > 0.97
+    assert (r2.label[:300] == "female").mean() > 0.5 and (r2.label[300:] == "male").mean() > 0.3
+
+
+def _lost_xist(n, seed=0, depth=20000, stray_y=0.002e-4, homolog_y=0.0):
+    """A female line that has lost XIST: no XIST, chrY UMIs only at the stray rate (and from X homologues, on ZFY)."""
+    rng = np.random.default_rng(seed)
+    genes = ["XIST", "RPS4Y1", "DDX3Y", "ZFY", "NLGN4Y", "A"]
+    lib = rng.integers(depth // 2, depth * 2, n)
+    X = np.zeros((n, len(genes)), np.float32)
+    X[:, 5] = lib
+    X[:, 1] = rng.poisson(lib * stray_y)
+    X[:, 3] = rng.poisson(lib * homolog_y)
+    return sps.csr_matrix(X), genes
+
+
+def test_sex_lost_xist_is_no_call_not_male():
+    # the 0.2 failure: deep female line, no XIST, a few stray chrY UMIs -> every cell was called male
+    X, genes = _lost_xist(3000, homolog_y=0.05e-4)
+    r = SX.call_sex(X, genes)
+    g = r.groups["sample"]
+    assert g["call"] is None and g["reason"] == "no_y_no_xist"
+    assert g["y_status"] == "absent" and g["xist_status"] == "absent"
+    assert all(v is None for v in r.label)
+    assert np.isnan(r.score).all()
+
+
+def test_sex_shallow_sample_is_thin():
+    X, genes = _sex_counts(40, 0, depth=300)
+    r = SX.call_sex(X, genes)
+    assert r.groups["sample"]["call"] is None and r.groups["sample"]["reason"] == "thin"
+
+
+def test_sex_intermediate_chry_is_no_call():
+    # a chrY rate well above stray reads but far below a Y copy (partial loss of Y, contamination)
+    X, genes = _lost_xist(3000, stray_y=0.15e-4)
+    r = SX.call_sex(X, genes)
+    assert r.groups["sample"]["reason"] == "y_intermediate" and r.groups["sample"]["call"] is None
+
+
+def test_sex_male_with_xist_is_conflict():
+    rng = np.random.default_rng(3)
+    n = 800
+    genes = ["XIST", "RPS4Y1", "A"]
+    lib = rng.integers(2000, 8000, n)
+    X = np.zeros((n, 3), np.float32)
+    X[:, 2] = lib
+    X[:, 0] = rng.poisson(lib * 1e-3)
+    X[:, 1] = rng.poisson(lib * 5e-4)
+    r = SX.call_sex(sps.csr_matrix(X), genes)
+    assert r.groups["sample"]["call"] is None and r.groups["sample"]["reason"] == "y_and_xist"
+
+
+def test_sex_female_and_male_calls_with_scores():
+    X, genes = _sex_counts(0, 600)
+    r = SX.call_sex(X, genes)
+    assert r.groups["sample"]["call"] == "male" and r.groups["sample"]["y_status"] == "present"
+    assert (r.label == "male").mean() > 0.97 and np.nanmin(r.score[r.label == "male"]) > 0.9
+    X, genes = _sex_counts(600, 0)
+    r = SX.call_sex(X, genes)
+    assert r.groups["sample"]["call"] == "female" and (r.label == "female").mean() > 0.97
 
 
 def _af(m, rng):
@@ -152,6 +212,45 @@ def test_ancestry_admixed_and_low_data():
     assert 0.3 < c.q["AFR"] < 0.7 and 0.3 < c.q["EUR"] < 0.7
     few = ANC.infer_ancestry(ad[:50], dp[:50], F[:50])
     assert few.group is None and few.hancestro is None
+
+
+def test_ancestry_abstains_on_altered_genome_and_pools():
+    rng = np.random.default_rng(23)
+    m = 8000
+    F = _af(m, rng)
+    k = ANC.POPS.index("EUR")
+    f = F[:, k]
+    dp = rng.integers(20, 60, m)
+    # loss of heterozygosity over most of the genome (a cancer line): far fewer sites show both alleles than one person has
+    g = rng.binomial(2, f)
+    lost = (g == 1) & (rng.random(m) < 0.85)  # heterozygous sites that kept one allele at random
+    g = np.where(lost, 2 * (rng.random(m) < f), g)
+    ad = rng.binomial(dp, np.clip(g / 2, 0.01, 0.99))
+    c = ANC.infer_ancestry(ad, dp, F, n_boot=0)
+    assert c.group is None and c.status == "no_call" and "altered genome" in c.reason
+    assert c.het_ratio is not None and c.het_ratio < ANC.HET_RATIO_MIN
+    # two people pooled: many allele fractions between the genotypes, and more sites showing both alleles than one person has
+    g1, g2 = rng.binomial(2, f), rng.binomial(2, F[:, ANC.POPS.index("EAS")])
+    p = np.clip((g1 + g2) / 4, 0.01, 0.99)
+    c = ANC.infer_ancestry(rng.binomial(dp, p), dp, F, n_boot=0)
+    assert c.group is None and "pooled" in c.reason
+    # one person of the same ancestry, read at the same depth: a call
+    ad = rng.binomial(dp, np.clip(rng.binomial(2, f) / 2, 0.01, 0.99))
+    c = ANC.infer_ancestry(ad, dp, F, n_boot=5)
+    assert c.group == "EUR" and c.status == "called" and 0.8 < c.het_ratio < 1.2
+
+
+def test_ancestry_abstains_when_the_estimate_is_unstable():
+    rng = np.random.default_rng(5)
+    m = 1200
+    F = _af(m, rng)
+    f = 0.5 * F[:, ANC.POPS.index("EAS")] + 0.5 * F[:, ANC.POPS.index("SAS")]
+    dp = rng.integers(1, 4, m)
+    ad = rng.binomial(dp, np.clip(rng.binomial(2, f) / 2, 0.01, 0.99))
+    c = ANC.infer_ancestry(ad, dp, F, n_boot=20, use_label_model=False)
+    assert c.group is None or c.stability is None or c.stability >= ANC.STABILITY_MIN
+    if c.group is None:
+        assert c.reason and c.status == "no_call"
 
 
 def test_align_sites_flips_swapped_alleles():

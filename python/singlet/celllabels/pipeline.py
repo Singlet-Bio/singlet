@@ -15,15 +15,17 @@ from . import output as O
 from . import sex as SX
 from .io import SampleInput
 
-ANNOTATE_VERSION = (
-    "0.2.0"  # 0.2.0: full CL path with per-level confidences (label schema 2); models unchanged
-)
+ANNOTATE_VERSION = "0.3.0"
+# 0.2.0: full CL path with per-level confidences (label schema 2); models unchanged
+# 0.3.0: sex y-rate-xist/3 (absolute chrY and XIST rates, no call with a reason, mixed groups found first); ancestry
+#        abstains with a reason (ancestry .../2). Label schema 2 unchanged: a no call is a null sex_chrom / ancestry_hancestro,
+#        as before for cells that had none.
 
 
 def model_version(method: str = "guide") -> str:
     return (
         f"singlet-annotate={ANNOTATE_VERSION};celltype={method}/cellguide-v2/{G.cl_version().split('/')[2]};"
-        f"sex=xist-chrY-split/2;ancestry=1kgp-supervised-admixture/1/{ANC.HANCESTRO_VERSION.split('/')[-1]}"
+        f"sex={SX.MODEL};ancestry=1kgp-supervised-admixture/{ANC.MODEL_REV}/{ANC.HANCESTRO_VERSION.split('/')[-1]}"
     )
 
 
@@ -92,7 +94,11 @@ def annotate_sample(
     )
     df["sex_chrom"] = pd.array(sx.label, dtype="string")
     df["sex_score"] = sx.score.astype(np.float32)
-    summary["sex"] = dict(groups=sx.groups)
+    rs, rc = np.unique(sx.reason.astype(str), return_counts=True)
+    summary["sex"] = dict(
+        model=SX.MODEL, groups=sx.groups, cell_reasons={str(a): int(b) for a, b in zip(rs, rc)}
+    )
+    mixed_sample = s.donor is None and any(g.get("mixed") for g in sx.groups.values())
     summary["timings"]["sex_s"] = time.time() - t
 
     # ---- ancestry (human only; needs restricted donor depths and the allele-frequency table)
@@ -108,6 +114,14 @@ def annotate_sample(
                 calls[d] = ANC.AncestryCall(None, None, {}, int(len(ad)))
                 continue
             calls[d] = ANC.infer_ancestry(ad, dp, F, seed=seed)
+        if mixed_sample:
+            # cells of two sexes and no demultiplexing: more than one person, whatever the depth table says
+            calls = {
+                d: ANC.AncestryCall(
+                    None, None, c.q, c.n_sites, c.stability, c.mid_af, "mixed-sex sample"
+                )
+                for d, c in calls.items()
+            }
         if s.donor is None:
             # one donor in the sample: its call covers every cell; several depth tables but no labels: no mapping
             target = {"": calls["donor0"]} if list(calls) == ["donor0"] else {}
@@ -131,6 +145,7 @@ def annotate_sample(
                 n_sites=c.n_sites,
                 stability=c.stability,
                 reason=c.reason,
+                status=c.status,
                 q={k: round(v, 4) for k, v in c.q.items()},
             )
             for d, c in calls.items()

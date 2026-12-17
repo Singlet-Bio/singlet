@@ -2,6 +2,46 @@
 
 All notable changes to the singlet project.
 
+## [Unreleased] — Sex and ancestry labels: a call only where the evidence supports it
+
+**The problem.** Chromosomal sex (label version 2, `sex=xist-chrY-split/2`) was decided by the *split* of XIST UMIs against
+chrY UMIs, with no minimum chrY rate. A sample with no XIST was therefore judged on its stray chrY reads alone — ambient RNA,
+index hopping, and reads mismapped from the X homologues of `ZFY`, `TXLNG`, `NLGN4X` and `PRKX` — and came out male. Loss of
+XIST expression is common in cancer lines and in pluripotent cultures, so female lines were called male: HeLa in 11 samples of
+11, T-47D 19 of 19, MDA-MB-231 41 of 53, MCF-7 24 of 39. Over the 804 samples of Cellosaurus female lines in the atlas, the
+label was right in 44% of the samples it called; male lines were right in 97%. A sample's whole group also inherited one call,
+so a sample holding cells of two sexes got one sex for all of them.
+
+**Sex, label version 3 (`sex=y-rate-xist/3`).** What is measured (the chrY rate and the XIST rate, per 10,000 UMIs) is now
+separate from what is concluded (chromosomal sex), and the conclusion is drawn against the absolute rate a Y copy gives at that
+depth and the stray chrY rate measured in samples known to be female — not against the split. A sample with neither a Y nor
+XIST gets **no call** with the reason `no_y_no_xist`, because a female sample that has lost XIST and a male sample that has
+lost the Y look identical in RNA; the absence of XIST is never evidence for a Y. The other abstentions are `y_intermediate`
+(chrY above the stray rate but below a Y copy), `y_and_xist`, `thin` and `mixed`. Cells of both sexes in one group are now
+detected *before* any group-level call, from each cell's own evidence; such a group gets no call and its cells are labelled one
+by one. `ZFY`, `TXLNGY`, `NLGN4Y` and `PRKY` are still measured and reported but no longer decide a call: in female samples
+they carry most of the stray chrY UMIs. The pipeline's C++ caller (`sex_call.json`) applies the same thresholds and reports the
+same reasons.
+
+**Ancestry (`ancestry=1kgp-supervised-admixture/2`).** The model is unchanged; it now abstains with a reason instead of
+reporting a label it cannot support: `shallow`, `pooled`, `altered genome` (loss of heterozygosity, as in most cancer lines),
+`unstable` (the estimate does not survive resampling the sites — computed before, but never used to withhold a call),
+`uncertain`, `outside reference`, and `mixed-sex sample` when the sex labeller finds two sexes in a sample with no
+demultiplexing. Proportions that the label rule could not place used to be reported as `admixed`; only a stable mixture is now.
+
+**Standing test.** `tests/python/data/sex_truth/` holds public samples whose sex is known from outside the reads (Cellosaurus
+lines, GEO's stated donor sex) as small fixtures of per-cell UMI, XIST and chrY counts.
+`tests/python/test_sex_truth_panel.py` re-runs the labeller on them offline in CI and fails when accuracy or coverage falls
+below the recorded baseline, on studies held out from the threshold fitting as well as overall. `scripts/sex_truth_panel.py`
+builds the fixtures, fits the thresholds and prints the report; `scripts/relabel_sex_dry_run.py` lists which published samples
+and cells a relabel would change, without writing anything.
+
+**Compatibility.** The label table is unchanged (schema 2): a no call is a null `sex_chrom` / `sex_score`, which the format has
+always allowed and the atlas already shows as `unknown`. `ambiguous` keeps its meaning. `singlet-annotate` is 0.3.0, and
+`model_version` says which version produced a row; samples labelled by version 2 keep that label until they are relabelled.
+`SexResult` now carries `label` (`None` where there is no call), `score`, `reason` and per-group measurements; `p_male` remains
+as a property. See `docs/cell-labels-sex-ancestry.md`.
+
 ## [1.4.14] — Visium in the Squidpy layout, and natural contrasts from any annotation
 
 This release carries loader and catalog features only. The native engine is the same as 1.4.12 and does not include
