@@ -101,10 +101,12 @@ Versions in `model_version`:
 | `singlet-annotate=0.3.0` | `sex=y-rate-xist/3` | `ancestry=1kgp-supervised-admixture/2/...` |
 
 The pipeline's own C++ caller (`include/singlet/pileup/sex_calling.h`, which writes the legacy `sex_call.json`) applies the
-same thresholds and returns the same reasons, with one deliberate difference: it also requires two distinct chrY genes before
-it calls a Y present, which the Python group call does not (the committed fixtures store a chrY total, not per-gene counts, so
-the truth panel cannot measure that requirement). The two are separate implementations of one decision table and are kept in
-step by hand; only the Python side is measured against the truth panel. The atlas labels have never come from the C++ file.
+same thresholds and returns the same reasons. Both now require two chrY genes before calling a Y present, but they count them
+differently: the Python side counts genes whose own rate clears the stray ceiling, the C++ side genes with any UMI at all, so
+the C++ test is the weaker of the two. The C++ caller also has no cell-line XIST floor, since it is given no sample type. The
+two are separate implementations of one decision table, kept in step by hand, and only the Python side is measured against the
+truth panel — whose fixtures store a chrY total rather than per-gene counts, so the several-gene test is not exercised there
+either. The atlas labels have never come from the C++ file.
 
 ## Accuracy by sample type
 
