@@ -237,6 +237,7 @@ def label_sample(
     depth_members: Dict[str, bytes],
     opts: LabelOptions,
     reference_build: Optional[str] = None,
+    sample_type: str = "",
 ) -> dict:
     """-> {"status": "computed"|"ok"|"skipped"|"failed"|"over_budget", "reason", "df" (the label table), "coverage", "summary",
     "seconds"}; with ``cells_digest`` the sidecar is finished too ("ok", "sidecar": bytes, "entry": manifest entry). Never raises."""
@@ -280,6 +281,7 @@ def label_sample(
             meta=meta,
             donor=donor,
             source="store-transcode",
+            sample_type=sample_type,
         )
         af = None
         if species == "human":

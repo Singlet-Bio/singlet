@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // N14: Unit tests for sex_calling.h
-// Tests sex inference from XIST (chrX) and chrY marker expression.
+// Tests sex inference from XIST (chrX) and chrY marker expression against absolute rate expectations: a call only where the
+// evidence supports it, "unknown" with a reason otherwise. Mirrors tests/python/test_cell_labels_models.py.
 //
 // Approach: write a minimal in-memory GTF to a tmp file, load it into GeneModel,
 // construct a synthetic sparse exon matrix, and verify call_sex() output.
@@ -172,9 +173,53 @@ int main() {
             {gapdh_exon, 0, 150}, {gapdh_exon, 1, 200}, {gapdh_exon, 2, 150},
         });
         auto res = singlet::call_sex(csc, model);
-        std::cerr << "[test3] sex=" << res.sex << " conf=" << res.confidence << "\n";
+        std::cerr << "[test3] sex=" << res.sex << " reason=" << res.reason << " conf=" << res.confidence << "\n";
         if (res.sex == "unknown") PASS("unknown_call");
         else FAIL("unknown_call", ("expected unknown got " + res.sex).c_str());
+    }
+
+    // ── Test 3b: a female sample that has lost XIST — deep, no XIST, a few stray chrY reads ──
+    // This is the case that label version 2 called male: the stray reads were the whole of the evidence.
+    {
+        std::vector<std::tuple<uint32_t,uint32_t,uint16_t>> e;
+        const uint32_t n_cells = 40;                          // 40 x 60,000 = 2.4M UMIs: deep enough to test for a Y
+        for (uint32_t c = 0; c < n_cells; ++c) {
+            e.push_back({gapdh_exon, c, 60000});
+            if (c == 0) e.push_back({ddx3y_exon, c, 3});      // 3 stray chrY UMIs: 0.0125 per 10,000, under the stray ceiling
+        }
+        auto csc = make_csc(4, n_cells, e);
+        auto res = singlet::call_sex(csc, model);
+        std::cerr << "[test3b] sex=" << res.sex << " reason=" << res.reason
+                  << " y_rate=" << res.y_rate << " n_y=" << res.n_y_genes_detected << "\n";
+        if (res.sex == "unknown") PASS("lost_xist_is_not_male");
+        else FAIL("lost_xist_is_not_male", ("expected unknown got " + res.sex).c_str());
+        if (res.reason == "no_y_no_xist") PASS("lost_xist_reason");
+        else FAIL("lost_xist_reason", ("expected no_y_no_xist got " + res.reason).c_str());
+    }
+
+    // ── Test 3c: a Y and an inactive X in the same sample — no call, not a ratio test ──
+    {
+        auto csc = make_csc(4, 3, {
+            {gapdh_exon, 0, 20000}, {gapdh_exon, 1, 20000}, {gapdh_exon, 2, 20000},
+            {ddx3y_exon, 0, 2000},  {uty_exon, 1, 1500},
+            {xist_exon,  2, 60},
+        });
+        auto res = singlet::call_sex(csc, model);
+        std::cerr << "[test3c] sex=" << res.sex << " reason=" << res.reason
+                  << " y_rate=" << res.y_rate << " xist_rate=" << res.xist_rate << "\n";
+        if (res.sex == "unknown" && res.reason == "y_and_xist") PASS("y_and_xist_conflict");
+        else FAIL("y_and_xist_conflict", ("expected unknown/y_and_xist got " + res.sex + "/" + res.reason).c_str());
+    }
+
+    // ── Test 3d: a shallow sample — too few UMIs for a Y to have shown itself ──
+    {
+        auto csc = make_csc(4, 3, {
+            {gapdh_exon, 0, 100}, {gapdh_exon, 1, 100}, {gapdh_exon, 2, 100},
+        });
+        auto res = singlet::call_sex(csc, model);
+        std::cerr << "[test3d] sex=" << res.sex << " reason=" << res.reason << "\n";
+        if (res.sex == "unknown" && res.reason == "thin") PASS("thin_sample");
+        else FAIL("thin_sample", ("expected unknown/thin got " + res.sex + "/" + res.reason).c_str());
     }
 
     // ── Test 4: Empty matrix → no crash ──
@@ -193,6 +238,7 @@ int main() {
         r.sex = "female"; r.confidence = 0.87;
         r.xist_cpm = 145.3; r.y_cpm = 0.1;
         r.n_y_genes_detected = 0; r.xist_umis = 12345; r.y_umis = 8; r.total_umis = 85000;
+        r.reason = "xist_present_y_absent"; r.xist_rate = 1.45; r.y_rate = 0.0009;
         singlet::write_sex_call_json("/tmp/test_sex_n14.json", r);
         std::ifstream f("/tmp/test_sex_n14.json");
         std::string content((std::istreambuf_iterator<char>(f)),
@@ -201,6 +247,8 @@ int main() {
         else FAIL("json_female_written", "female not in JSON");
         if (content.find("145.3") != std::string::npos) PASS("json_xist_cpm");
         else FAIL("json_xist_cpm", "xist_cpm not in JSON");
+        if (content.find("xist_present_y_absent") != std::string::npos) PASS("json_reason");
+        else FAIL("json_reason", "reason not in JSON");
     }
 
     std::cerr << "\n=== N14 sex_calling: " << passed << " passed, " << failed << " failed ===\n";

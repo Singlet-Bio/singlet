@@ -32,8 +32,18 @@ calls, is 0.84 at level 1, 0.75 at level 2, 0.43 at level 3 and 0.32 at level 4 
 and deeper are previews: ask for them with ``cell_type_level=6`` or read the ``cell_type_deepest*`` columns. The score ranks
 calls; it is optimistic above 0.9 and is not a calibrated probability.
 
-**Sex** agrees with GEO sample metadata for 153 of 156 called samples (98.1%; the three disagreements are GEO errors).
-**Ancestry** is computed only for human donors whose per-donor coverage tables exist (about 1% of cells); elsewhere it is missing.
+**Sex** is called only where the evidence supports it and is null otherwise, with the reason recorded in the sample's
+annotation summary (``singlet.celllabels.sex``; docs/cell-labels-sex-ancestry.md). Measured against samples whose sex is known
+from outside the reads (Cellosaurus cell lines, GEO's stated donor sex), on the 388-sample truth panel in
+tests/python/data/sex_truth - deliberately enriched in cell lines, so harder than the atlas as a whole - label version 3 calls
+65% of samples and is right on 94% of those; on the studies held out of the threshold fit it calls 64% and is right on 96%. On
+the same panel label version 2, published before 2026-12, called 91% and was right on 82%. Across the published atlas version 2
+called 95% of the 5,716 samples with known truth and was right on 91% of those, its errors concentrated in female cell lines
+and pluripotent lines that have lost XIST expression: 44% accuracy on female Cellosaurus lines, against 97% on male ones.
+Samples labelled by version 2 keep that label until they are relabelled; ``model_version`` says which version produced a row.
+**Ancestry** is a donor-level label (every cell of a donor carries it), computed from per-donor SNP depth tables where they
+exist; it too abstains with a reason. It says nothing about an individual cell, and in an altered genome - most cancer lines -
+it describes the genome in the dish rather than the person it came from.
 
 **Hidden by default.** A default load returns uncorrected counts with their per-cell labels and QC, and leaves out call-layer
 outputs. ``qc_doublet_score`` is an unvalidated layer (no benchmark supports it), and ``don_best_doublet``, ``don_best_singlet`` and

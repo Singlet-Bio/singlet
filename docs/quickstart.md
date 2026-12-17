@@ -50,8 +50,12 @@ male_cm = singlet.cells("GSE286650", "cell_type == 'cardiac muscle cell' and sex
 - `cell_type` / `cell_type_ontology_term_id`: the Cell Ontology label at level 2 or above (compartment, lineage), where the
   labeller is 0.84 / 0.75 accurate per study; `cell_type_deepest*` is the deeper call (0.43 / 0.32 at levels 3 / 4, a preview).
   `cell_type_level=6` puts the deepest call in `cell_type`.
-- `sex_chrom` / `sex_score`: chromosomal sex, 98.1% agreement with GEO sample metadata.
-- `ancestry_hancestro` / `ancestry_prob`: continental HANCESTRO category, human donors with coverage tables only.
+- `sex_chrom` / `sex_score`: chromosomal sex, called only where the evidence supports it and null otherwise (on a truth panel
+  enriched in cell lines, 65% of samples called and 94% of those right - 96% on held-out studies - against samples whose sex is
+  known from outside the reads; see
+  [the label documentation](cell-labels-sex-ancestry.md)).
+- `ancestry_hancestro` / `ancestry_prob`: continental HANCESTRO category of the cell's **donor**, not of the cell; null where
+  the genotype evidence does not support a call.
 - `called` is the default cell call, `called_ed` the EmptyDrops call (additional).
 - `qc_doublet_score` is unvalidated and hidden unless `include_unvalidated=True`.
 

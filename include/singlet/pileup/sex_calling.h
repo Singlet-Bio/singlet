@@ -3,15 +3,21 @@
 // singlet-pileup: sex_calling.h
 // N14: Sex & karyotype calling from gene expression data.
 //
-// Infers biological sex from expression of sex-chromosome marker genes:
-//   Female: high XIST expression, low/absent chrY markers
-//   Male:   absent XIST, detectable chrY marker genes (UTY, DDX3Y, KDM5D, EIF1AY, ZFY)
+// Infers chromosomal sex from expression of sex-chromosome marker genes, against absolute expectations:
+//   Female: XIST at the rate of an inactive X, chrY at or under the stray rate of known-female samples
+//   Male:   chrY at the rate a Y copy gives, XIST absent
+//   Unknown: anything else, with a reason - neither signal (a female sample that has lost XIST looks exactly like a male
+//            sample that has lost the Y), a chrY rate between the two, both signals at once, or too few UMIs to tell.
+//
+// The split of XIST against chrY is NOT used on its own: in a sample with no XIST it turns a handful of stray chrY reads
+// into a male call. Thresholds and reasons match singlet.celllabels.sex (the labeller the atlas uses), which is validated
+// against a truth panel of public samples; see tests/python/test_sex_truth_panel.py. The rates below are per 10,000 UMIs.
 //
 // Algorithm:
 //   1. Walk GeneModel to find XIST exon rows and chrY marker exon rows
 //   2. Sum expression across all cells (sample-level aggregate)
-//   3. Normalize to CPM using total exon UMIs
-//   4. Classify based on XIST_cpm vs Y_cpm thresholds
+//   3. Form rates per 10,000 total exon UMIs
+//   4. Classify against the absolute thresholds, or return unknown with a reason
 //
 // Usage:
 //   auto result = singlet::call_sex(exon_csc, engine.gene_model());
@@ -32,20 +38,35 @@ namespace singlet {
 /// Result of sample-level sex inference from expression.
 struct SexCallResult {
     std::string sex;          ///< "male", "female", or "unknown"
+    std::string reason;       ///< why this call: y_present, xist_present_y_absent, no_y_no_xist, y_intermediate, y_and_xist, thin
     double      confidence;   ///< 0–1 score: how clear the signal is
     double      xist_cpm;     ///< XIST expression in CPM
     double      y_cpm;        ///< Combined chrY marker expression in CPM
+    double      xist_rate;    ///< XIST UMIs per 10,000 total UMIs
+    double      y_rate;       ///< chrY marker UMIs per 10,000 total UMIs (kYMarkerGenes only)
     uint64_t    xist_umis;    ///< Raw XIST UMI count across all cells
     uint64_t    y_umis;       ///< Raw chrY marker UMI count across all cells
     int         n_y_genes_detected; ///< Number of distinct chrY marker genes with >0 UMIs
     uint64_t    total_umis;   ///< Total UMIs in the exon count matrix
 };
 
-/// chrY marker gene names used for male calling.
-/// These are robustly expressed only in XY individuals.
+/// chrY marker gene names whose rate decides whether a Y is present. ZFY is left out on purpose: in female samples its reads
+/// are mostly mismapped from its X homologue ZFX, so it inflates the apparent chrY rate where there is no Y.
+/// Kept in step with CHRY_RATE in python/singlet/celllabels/sex.py.
 static const std::unordered_set<std::string> kYMarkerGenes = {
-    "UTY", "DDX3Y", "KDM5D", "EIF1AY", "ZFY", "RPS4Y1", "USP9Y"
+    "UTY", "DDX3Y", "KDM5D", "EIF1AY", "RPS4Y1", "USP9Y"
 };
+
+/// Absolute expectations in UMIs per 10,000, fitted on the truth panel (scripts/sex_truth_panel.py fit) and kept in step with
+/// SexThresholds in python/singlet/celllabels/sex.py.
+static constexpr double kYMaleMin        = 1.0;   ///< lowest chrY rate a Y copy gives
+static constexpr double kYStrayMax       = 0.096; ///< highest stray chrY rate of known-female samples
+static constexpr double kXistPresentMin  = 1.1;   ///< XIST rate of an inactive X
+static constexpr double kXistAbsentMax   = 0.013; ///< highest stray XIST rate of known-male samples
+static constexpr double kMinExpectedY    = 20.0;  ///< a sample can show a Y only if a Y would give this many UMIs
+static constexpr uint64_t kMinXistUmis   = 20;    ///< UMIs of XIST needed to call it present
+static constexpr uint64_t kMinXistUmisThin = 200; ///< ... to call a sample female without a test for the Y
+static constexpr int    kYGeneMin        = 2;     ///< distinct chrY genes a male call needs
 
 /// Returns true if chrom represents chrX (handles "X", "chrX").
 inline bool is_chrom_x(const std::string& chrom) {
@@ -68,7 +89,10 @@ template <typename CSCMat>
 SexCallResult call_sex(const CSCMat& exon_csc, const GeneModel& model) {
     SexCallResult result;
     result.sex = "unknown";
+    result.reason = "thin";
     result.confidence = 0.0;
+    result.xist_rate = 0.0;
+    result.y_rate = 0.0;
     result.xist_cpm = 0.0;
     result.y_cpm = 0.0;
     result.xist_umis = 0;
@@ -134,51 +158,61 @@ SexCallResult call_sex(const CSCMat& exon_csc, const GeneModel& model) {
 
     if (total_umis == 0) return result;
 
-    // Normalize to CPM
+    // Normalize: CPM (kept for the JSON) and rates per 10,000 UMIs (what the thresholds are in)
     const double cpm_scale = 1e6 / static_cast<double>(total_umis);
     result.xist_cpm = xist_umis * cpm_scale;
     result.y_cpm    = y_umis    * cpm_scale;
+    const double expected = static_cast<double>(total_umis) / 1e4;  // UMIs a rate of 1 per 10,000 would give
+    result.xist_rate = xist_umis / expected;
+    result.y_rate    = y_umis    / expected;
 
-    // Classification thresholds (CPM-based, validated empirically)
-    //   FEMALE:  XIST_cpm > 1.0  AND  Y_cpm < 2.0
-    //   MALE:    Y_cpm > 2.0     AND  n_y_genes >= 2
-    //   UNKNOWN: neither criterion met (low coverage, monosomy, etc.)
-    const double XIST_FEMALE_THRESH = 1.0;
-    const double Y_MALE_THRESH      = 2.0;
-    const int    Y_GENE_MIN         = 2;   // require ≥2 distinct chrY genes
-
-    double xist_signal = result.xist_cpm;
-    double y_signal    = result.y_cpm;
-
-    bool female_xist = (xist_signal > XIST_FEMALE_THRESH);
-    bool male_y      = (y_signal > Y_MALE_THRESH) && (n_y_genes >= Y_GENE_MIN);
-
-    if (female_xist && !male_y) {
-        result.sex = "female";
-        // Confidence: how far above threshold, capped at 1
-        result.confidence = std::min(1.0, xist_signal / (XIST_FEMALE_THRESH * 10.0));
-    } else if (male_y && !female_xist) {
-        result.sex = "male";
-        result.confidence = std::min(1.0, y_signal / (Y_MALE_THRESH * 10.0));
-    } else if (female_xist && male_y) {
-        // Both signals present — ratio test to resolve ambient noise
-        if (xist_signal > 0 && y_signal / xist_signal > 10.0) {
-            result.sex = "male";
-            result.confidence = 1.0 - (xist_signal / y_signal);
-        } else if (y_signal > 0 && xist_signal / y_signal > 10.0) {
-            result.sex = "female";
-            result.confidence = 1.0 - (y_signal / xist_signal);
-        } else {
-            result.sex = "unknown";
-            result.confidence = 0.0;
-        }
+    // chrY: present / absent / intermediate / thin, against the absolute expectations
+    std::string y_state;
+    if (expected * kYMaleMin < kMinExpectedY) {
+        // too few UMIs for a Y to have shown itself; a rate this far above the stray ceiling still counts
+        y_state = (y_umis >= kMinExpectedY && result.y_rate >= kYMaleMin && n_y_genes >= kYGeneMin)
+                      ? "present" : "thin";
+    } else if (result.y_rate >= kYMaleMin && n_y_genes >= kYGeneMin) {
+        y_state = "present";
+    } else if (result.y_rate <= kYStrayMax) {
+        y_state = "absent";
     } else {
-        // Neither clear signal
-        result.sex = "unknown";
-        // Low but measurable confidence for partial signals
-        double partial = std::max(xist_signal / XIST_FEMALE_THRESH,
-                                  y_signal / Y_MALE_THRESH);
-        result.confidence = std::min(0.5, partial * 0.3);
+        y_state = "intermediate";
+    }
+    // XIST: present / absent / low / thin
+    std::string x_state;
+    if (xist_umis >= kMinXistUmis && result.xist_rate >= kXistPresentMin) {
+        x_state = "present";
+    } else if (expected * kXistPresentMin < static_cast<double>(kMinXistUmis)) {
+        x_state = "thin";
+    } else {
+        x_state = (result.xist_rate <= kXistAbsentMax) ? "absent" : "low";
+    }
+
+    auto clamp01 = [](double v) { return std::min(1.0, std::max(0.0, v)); };
+    if (y_state == "present" && x_state != "present") {
+        result.sex = "male";
+        result.reason = "y_present";
+        result.confidence = clamp01(result.y_rate / (kYMaleMin * 2.0));
+    } else if (y_state == "absent" && x_state == "present") {
+        result.sex = "female";
+        result.reason = "xist_present_y_absent";
+        result.confidence = clamp01(result.xist_rate / (kXistPresentMin * 10.0));
+    } else if (y_state == "present" && x_state == "present") {
+        // a Y and an inactive X in the same sample: XXY, a male tumour expressing XIST, or two samples mixed
+        result.reason = "y_and_xist";
+    } else if (y_state == "thin" && x_state == "present" && xist_umis >= kMinXistUmisThin) {
+        // too few UMIs to test for a Y, but plenty of XIST: an inactive X is itself the evidence
+        result.sex = "female";
+        result.reason = "xist_present_y_untested";
+        result.confidence = clamp01(static_cast<double>(xist_umis) / (kMinXistUmisThin * 10.0));
+    } else if (y_state == "absent" && (x_state == "absent" || x_state == "low")) {
+        // the case that made female lines male in label version 2: no XIST is missing evidence, never evidence for a Y
+        result.reason = "no_y_no_xist";
+    } else if (y_state == "intermediate") {
+        result.reason = "y_intermediate";
+    } else {
+        result.reason = "thin";
     }
 
     return result;
@@ -202,9 +236,12 @@ inline void write_sex_call_json(const std::string& path,
     };
     f << "{\n"
       << "  \"sex\": \""             << result.sex             << "\",\n"
+      << "  \"reason\": \""          << result.reason          << "\",\n"
       << "  \"confidence\": "        << fmt_dbl(result.confidence) << ",\n"
       << "  \"xist_cpm\": "          << fmt_dbl(result.xist_cpm) << ",\n"
       << "  \"y_marker_cpm\": "      << fmt_dbl(result.y_cpm)    << ",\n"
+      << "  \"xist_rate_per_10k\": " << fmt_dbl(result.xist_rate)<< ",\n"
+      << "  \"y_marker_rate_per_10k\": " << fmt_dbl(result.y_rate) << ",\n"
       << "  \"n_y_genes_detected\": "<< result.n_y_genes_detected << ",\n"
       << "  \"xist_umis\": "         << result.xist_umis          << ",\n"
       << "  \"y_marker_umis\": "     << result.y_umis             << ",\n"

@@ -89,8 +89,9 @@ cm <- singlet_cells("GSE286650", cell_type == "cardiac muscle cell" & sex_chrom 
 - `cell_type` / `cell_type_ontology_term_id`: per-study accuracy 0.84 at level 1 and 0.75 at level 2;
   `cell_type_deepest*` holds the deeper call (0.43 / 0.32 at levels 3 / 4, a preview); `cell_type_level = 6L` puts it
   in `cell_type`.
-- `sex_chrom`: chromosomal sex, 98.1% agreement with GEO sample metadata. `ancestry_hancestro`: continental HANCESTRO
-  category, human donors with coverage tables only.
+- `sex_chrom`: chromosomal sex, called only where the evidence supports it and `NA` otherwise (on a truth panel enriched in
+  cell lines, 65% of samples called and 94% of those right, against samples whose sex is known from outside the reads). `ancestry_hancestro`: continental HANCESTRO
+  category of the donor, not of the cell.
 - `called` is the default cell call and `called_ed` the EmptyDrops call.
 - Published objects carry no per-cell mitochondrial DNA or doublet columns.
 - The curated GEO fields are `geo_tissue`, `geo_cell_type`, `geo_disease`, `geo_sex` and `geo_age`.

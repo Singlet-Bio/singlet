@@ -15,6 +15,15 @@ allelic expression is not always balanced, so each site's depth is capped at ``D
 the likelihood is formed: one deeply covered site cannot outvote many shallow ones. ``q`` maximises the likelihood on the
 simplex (L-BFGS on softmax logits, analytic gradient).
 
+Abstention (``status`` ``no_call`` with a ``reason``; ancestry rev 2): too few sites (``shallow``); a defective depth table
+(``alt read fraction``); more than one person (``pooled``: many allele fractions between 0, 1/2 and 1 *and* more sites showing
+both alleles than one person has); an altered genome (``altered genome``: loss of heterozygosity leaves far fewer sites showing
+both alleles than one person of the fitted ancestry would, or allelic imbalance without the excess of heterozygous sites of a
+pool); an estimate that does not survive resampling the sites (``unstable``: bootstrap agreement under :data:`STABILITY_MIN`);
+proportions that are neither placeable by the label rule nor a mixture of ancestries (``uncertain``), or that besides
+that no reference individual resembles (``outside reference``). A stable mixture is still reported as ``admixed``. The caller adds ``mixed-sex sample`` when the sex labeller finds cells of both sexes in a
+sample without demultiplexing. Rev 1 reported the last two as 'admixed' and did not use the bootstrap at all.
+
 The call is the label rule's super-population when its probability is at least ``tau`` (``data/ancestry_label_model.json``: a
 multinomial logistic regression on ``q`` trained on leave-out 1000 Genomes reference individuals, so that Puerto Rican, Colombian
 and African-American donors get the group 1000 Genomes gives them); otherwise the donor is reported as admixed (HANCESTRO:0306).
@@ -42,6 +51,12 @@ HANCESTRO = {
     "admixed": ("HANCESTRO:0306", "admixed ancestry"),
 }
 HANCESTRO_VERSION = "releases/2025-10-14"
+MODEL_REV = 2
+STABILITY_MIN = 0.8  # bootstrap agreement needed for a call
+ADMIX_OTHER_MIN = 0.2  # 'admixed' needs this much of the estimate outside the largest ancestry
+HET_DP = 20  # depth at which a heterozygous site shows both alleles almost surely
+HET_RATIO_MIN = 0.5  # observed / expected heterozygous sites below this: loss of heterozygosity (altered genome)
+HET_RATIO_POOL = 1.15  # above this, together with many mid allele fractions: a pool
 DP_CAP = 8
 EPS = 0.02
 Q_MIN = 0.8
@@ -74,7 +89,17 @@ class AncestryCall:
     mid_af: Optional[float] = (
         None  # fraction of deep sites with an allele fraction far from 0, 1/2 and 1 (see infer_ancestry)
     )
-    reason: Optional[str] = None  # why there is no call, when there is none despite enough sites
+    reason: Optional[str] = None  # why there is no call
+    het_ratio: Optional[float] = (
+        None  # observed / expected share of deep sites showing both alleles
+    )
+
+    @property
+    def status(self) -> str:
+        """'called' (one super-population), 'admixed' (a stable mixture), or 'no_call'."""
+        if self.group is None:
+            return "no_call"
+        return "admixed" if self.group == "admixed" else "called"
 
     @property
     def hancestro(self) -> Optional[str]:
@@ -212,15 +237,44 @@ def label_probabilities(q: np.ndarray, model: Optional[dict] = None) -> Optional
     return e / e.sum()
 
 
+def _is_mixture(q: np.ndarray) -> bool:
+    """Whether ``q`` is a mixture of ancestries rather than one with a trace of others."""
+    return float(1.0 - np.max(np.asarray(q))) >= ADMIX_OTHER_MIN
+
+
 def _group(q: np.ndarray, q_min: float, model: Optional[dict] = None) -> str:
+    """A super-population, 'admixed' (a mixture of at least two), or a no-call reason prefixed with '-'."""
     if model is not None:
+        far = _nn_l1(q, model) > model["ood_l1"]
         p = label_probabilities(q, model)
         k = int(np.argmax(p))
-        if p[k] < model["tau"] or _nn_l1(q, model) > model["ood_l1"]:
-            return "admixed"
+        if p[k] < model["tau"] or far:
+            # a mixture of two or more ancestries is reported as admixed even when no single reference individual matches it;
+            # proportions that are neither placeable nor a mixture say the fit itself is not of one person's genome
+            if _is_mixture(q):
+                return "admixed"
+            return "-outside reference" if far else "-uncertain"
         return model["classes"][k]
     k = int(np.argmax(q))
-    return POPS[k] if q[k] >= q_min else "admixed"
+    if q[k] >= q_min:
+        return POPS[k]
+    return "admixed" if _is_mixture(q) else "-uncertain"
+
+
+def het_ratio(
+    ad: np.ndarray, dp: np.ndarray, f: np.ndarray, min_dp: int = HET_DP
+) -> Optional[float]:
+    """Among sites with at least ``min_dp`` reads: the share showing both alleles (alternate fraction in (0.1, 0.9)) over the
+    share one person with alternate-allele frequencies ``f`` would have (2 f (1 - f) under Hardy-Weinberg). About 1 for one
+    person (a little under, with allele-specific expression), well under 1 after loss of heterozygosity, over 1 for a pool.
+    None when fewer than 200 deep sites."""
+    deep = dp >= min_dp
+    if deep.sum() < 200:
+        return None
+    a = ad[deep] / dp[deep]
+    obs = float(((a > 0.1) & (a < 0.9)).mean())
+    exp = float((2 * f[deep] * (1 - f[deep])).mean())
+    return obs / max(exp, 1e-9)
 
 
 def infer_ancestry(
@@ -242,20 +296,34 @@ def infer_ancestry(
     ok = (dp > 0) & np.isfinite(F).all(1)
     n_sites = int(ok.sum())
     if n_sites < min_sites:
-        return AncestryCall(None, None, {}, n_sites)
+        return AncestryCall(None, None, {}, n_sites, reason="shallow (%d sites)" % n_sites)
     alt = float(ad[ok].sum() / max(dp[ok].sum(), 1))
     if not ALT_READ_RANGE[0] <= alt <= ALT_READ_RANGE[1]:
         # a real person's reads over the panel are ~30% alternate; far outside that the depth table is defective
         # (a study with ad = 0 everywhere was found in validation): no call rather than a wrong one
         return AncestryCall(None, None, {}, n_sites, None, None, "alt read fraction %.3f" % alt)
     mid = mid_allele_fraction(ad[ok], dp[ok])
-    if mid is not None and mid > MAX_MID_AF:
-        return AncestryCall(None, None, {}, n_sites, None, mid, "mid allele fraction %.3f" % mid)
     L = _site_terms(ad[ok], dp[ok], het_fraction(ad[ok], dp[ok]))
     F = F[ok]
     q = fit_q(F, L)
+    qd = {p: float(v) for p, v in zip(POPS, q)}
+    hr = het_ratio(ad[ok], dp[ok], np.clip(F @ q, F_CLIP, 1 - F_CLIP))
+
+    def no(reason, stab=None):
+        return AncestryCall(None, None, qd, n_sites, stab, mid, reason, hr)
+
+    if mid is not None and mid > MAX_MID_AF:
+        if hr is None or hr >= HET_RATIO_POOL:
+            return no("pooled (mid allele fraction %.3f)" % mid)
+        return no(
+            "altered genome (mid allele fraction %.3f, heterozygosity ratio %.2f)" % (mid, hr)
+        )
+    if hr is not None and hr < HET_RATIO_MIN:
+        return no("altered genome (heterozygosity ratio %.2f)" % hr)
     model = label_model() if use_label_model else None
     grp = _group(q, q_min, model)
+    if grp.startswith("-"):
+        return no(grp[1:])
     stab = None
     if n_boot:
         rng = np.random.default_rng(seed)
@@ -265,9 +333,9 @@ def infer_ancestry(
             i = rng.integers(0, n_sites, m)
             same += _group(fit_q(F[i], L[i], start=q), q_min, model) == grp
         stab = same / n_boot
-    return AncestryCall(
-        grp, float(q.max()), {p: float(v) for p, v in zip(POPS, q)}, n_sites, stab, mid
-    )
+        if stab < STABILITY_MIN:
+            return no("unstable (bootstrap agreement %.2f)" % stab, stab)
+    return AncestryCall(grp, float(q.max()), qd, n_sites, stab, mid, None, hr)
 
 
 class AFIndex:
