@@ -58,8 +58,8 @@ jobs:
           - { os: ubuntu-latest,  r: "devel" }
           - { os: ubuntu-latest,  r: "oldrel-1" }
           - { os: macos-latest,   r: "release" }
-          # No macOS binaries of Seurat's dependencies for R devel (cluster fails to build from source): check without
-          # Seurat there; its tests skip when it is missing, and the other six jobs run them.
+          # Seurat's many dependencies would all build from source on R devel for macOS: check without Seurat there; its
+          # tests skip when it is missing, and the other six jobs run them.
           - { os: macos-latest,   r: "devel", no-seurat: true }
           - { os: windows-latest, r: "release" }
           - { os: windows-latest, r: "devel" }
@@ -82,6 +82,17 @@ jobs:
         with:
           r-version: ${{ matrix.config.r }}
           use-public-rspm: true
+
+      # R devel on macOS builds dependencies from source, and R's headers there expect gettext's libintl.h
+      # (Matrix and cluster fail with "'libintl.h' file not found" without it).
+      - name: gettext headers (macOS, R devel)
+        if: runner.os == 'macOS' && matrix.config.r == 'devel'
+        run: |
+          brew install gettext
+          mkdir -p ~/.R
+          echo "CPPFLAGS += -I$(brew --prefix gettext)/include" >> ~/.R/Makevars
+          echo "LDFLAGS += -L$(brew --prefix gettext)/lib" >> ~/.R/Makevars
+          cat ~/.R/Makevars
 
       # zstd is bundled in r/src/zstd (no system libzstd on any runner): the matrix checks that it builds everywhere.
 
