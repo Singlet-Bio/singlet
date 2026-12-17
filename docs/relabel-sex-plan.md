@@ -96,9 +96,13 @@ so about **55,000 requests and 579 GB** over the atlas. The model itself costs n
 per cell — so this is entirely an I/O job and parallelises by sample. Reading only the XIST and chrY gene rows rather than whole
 chunk runs would cut the 579 GB substantially; the figure above is what the script actually does, not a floor.
 
-Measured throughput against the public host at the 10-requests-a-minute cap: **about 2.2 samples a minute**, so the full
-22,766 is roughly **170 hours**. That is the rate cap talking, not the work: Stage 0 belongs operator-side, against the store
-directly, where it is a few hours spread over as many workers as there are samples to read.
+Measured throughput against the public host at the 10-requests-a-minute cap: **about 1.1 samples a minute** over a sustained
+run, so the full 22,766 is of the order of **340 hours**, two weeks. (An earlier 2.2 a minute was measured over the first few
+samples, whose objects were already in the local cache from building the truth panel; 1.1 is the sustained figure on samples
+fetched cold, and the deep cell lines the ordering puts first are the slowest of them.) That is the rate cap talking, not the
+work: Stage 0 belongs operator-side, against the store directly, where it is a few hours spread over as many workers as there
+are samples to read. Run from a session against the public host it will not finish, which is what the resumability below is
+for.
 
 Two things follow for how it is run, both of which the script now does:
 
