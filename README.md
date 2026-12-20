@@ -16,6 +16,8 @@ remotes::install_github("Singlet-Bio/singlet", subdir = "r")  # R
 find_package(Singlet REQUIRED)         # C++
 ```
 
+Downloads are free. Without a key you can open 100 studies a day per network address; with an API key from [singlet.bio/account](https://singlet.bio/account), set as `SINGLET_API_KEY`, you can open 1,000 a day. When the limit is reached the loader stops with the server's message, and the count resets at midnight UTC.
+
 Wheels for Linux (x86_64, aarch64), macOS (Intel, Apple silicon) and Windows include the compiled `.1pz` / `.s1`
 codec, so no compiler is needed.
 

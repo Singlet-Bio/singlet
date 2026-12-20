@@ -12,6 +12,8 @@ singlet_fetch_cells(
   include_low_qc = FALSE,
   as = c("sce", "seurat"),
   cache_dir = NULL,
+  max_samples = NULL,
+  seed = 1L,
   ...
 )
 
@@ -19,7 +21,8 @@ singlet_cells_slice(
   where,
   max_cells = 10000L,
   include_low_qc = FALSE,
-  page_cells = 5000L
+  page_cells = 500L,
+  max_samples = NULL
 )
 
 singlet_gather(
@@ -36,8 +39,9 @@ combined with AND, vector values with OR, a \code{not} element negates), the tre
 \code{list(and = list(...), or = ..., not = ...)}, or the same as a JSON string. Values are ontology ids, labels or
 synonyms. The fields and how much of the atlas each covers are listed by \code{singlet_cell_fields()}.}
 
-\item{max_cells}{Stop after this many cells (default 10,000). The count is taken in whole samples, so a few more may
-be returned.}
+\item{max_cells}{Keep at most this many cells (default 10,000): a random subset of the matching cells of the samples
+loaded, drawn after filtering with \code{seed}. Samples are loaded, most matching cells first, until they hold at least
+\code{max_cells} cells.}
 
 \item{include_low_qc}{Also count samples flagged low QC.}
 
@@ -45,11 +49,15 @@ be returned.}
 
 \item{cache_dir}{Cache directory (see \code{\link{load}}).}
 
+\item{max_samples}{Load at most this many samples (default: as many as \code{max_cells} needs).}
+
+\item{seed}{Seed of the random subset (restored afterwards).}
+
 \item{...}{Passed to \code{\link{singlet_cells}} (for example \code{layers = TRUE} or \code{cell_type_level}).}
 
-\item{page_cells}{Cells per page requested from the server (at most 10,000).}
+\item{page_cells}{Samples requested per page (at most 500).}
 
-\item{cells}{A list of \code{list(gsm, columns)} (0-based matrix columns, as \code{\link{singlet_cells_slice}}, the MCP
+\item{cells}{A list of \code{list(gsm, columns)} (0-based matrix columns, as the MCP
 tools \code{get_cells_page} / \code{find_cells} and Python's \code{atlas.gather()} use), or a named list
 \code{GSM = columns}.}
 
@@ -59,24 +67,35 @@ tools \code{get_cells_page} / \code{find_cells} and Python's \code{atlas.gather(
 A \code{SingleCellExperiment} (or \code{Seurat}) with one column per cell, \code{colData} as in
   \code{\link{singlet_cells}}; or \code{NULL} (invisibly) if nothing matches.
 
-A list: \code{cells}, a list of \code{list(gsm, columns)} with 0-based matrix columns (the form
-  \code{\link{singlet_gather}} takes); \code{gse}, a named character vector GSM -> GSE; \code{total}, the cells the filter
-  matches; and \code{complete}, whether every matching cell was listed.
+A list: \code{samples}, a data frame \code{gsm_id}, \code{gse_id}, \code{cells} (matching cells per sample, as the
+  index counts them); \code{total}, the cells the filter matches; \code{complete}, whether every matching sample is
+  listed; and the normalized filter the cell-level match is built from (\code{query_where}, \code{filters}).
 
 A \code{SingleCellExperiment} (or \code{Seurat}); \code{colData$matrix_column} is the 1-based column.
 }
 \description{
-Pages through \code{/api/cells/slice} (which cells of which samples match \code{where}) and loads just those cells from
-their \code{.s1} sample objects, study by study, into one object on the shared gene axis.
+Asks the singlet.bio cell index which samples hold cells that match \code{where} (counts per sample, no download), then
+downloads those samples whole, as \code{\link{load}} does, and keeps the cells that pass the cell-level part of
+\code{where} (\code{cell_type}, \code{sex}, \code{ancestry}, \code{n_umi}, \code{n_genes}). The server no longer gathers or
+decodes cells for scripts. Downloads are free; opening a study counts toward a daily limit (100 studies a day per network
+address, 1,000 with an API key), see \url{https://singlet.bio/docs#downloads}.
+
+The planning step of \code{\link{singlet_fetch_cells}}: counts per sample from the cell index (\code{GET /api/cells}),
+most matching cells first, no download.
+
+Each sample is downloaded whole (as \code{\link{load}} does, with its cache) and only the given columns are kept.
 }
 \details{
 Cells of one organism can be combined; give \code{organism} in \code{where} when the filter could match several.
+  Fields of the sample (\code{tissue}, \code{disease}, \code{study}, ...) choose the samples; they are not re-checked on
+  the cells. A cell type matches its descendants through the cell's Cell Ontology path, \code{sex} the chromosomal sex
+  call, \code{ancestry} the genetic ancestry call, and only called cells are kept.
 }
 \examples{
 \donttest{
 if (curl::has_internet() && requireNamespace("SingleCellExperiment", quietly = TRUE)) {
   b_cells <- list(cell_type = "B cell", organism = "Homo sapiens", tissue = "blood")
-  sce <- singlet_fetch_cells(b_cells, max_cells = 50)
+  sce <- singlet_fetch_cells(b_cells, max_cells = 50, max_samples = 1)
 }
 }
 \donttest{

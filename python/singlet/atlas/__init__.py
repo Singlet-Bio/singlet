@@ -10,8 +10,11 @@ singlet.atlas — find, count and fetch cells across every study of the atlas.
     atlas.fields()                                                     # every field and its coverage
     atlas.contrast({"disease": "COVID-19"})                            # two groups, the control suggested
 
-``gather`` also takes the ``cells`` list of a page of ``https://singlet.bio/api/cells/slice``, which is how the lines
-singlet.bio prints for a search fetch its cells.
+``find_cells`` and ``count_cells`` ask the index (``POST /s1/cidx/query``) which cells match and how many. ``gather`` then
+downloads the samples that hold those cells, whole and free like ``singlet.load``, and keeps the requested cells; the server
+no longer gathers or decodes cells for scripts. Opening a study counts toward the daily study limit (100 a day per network
+address, 1,000 with an API key in ``SINGLET_API_KEY``); see https://singlet.bio/docs#downloads. ``gather`` also takes the
+``[(GSM, [columns])]`` lists that singlet.bio prints for a search.
 
 This is the public name of the atlas cell index client. The same objects are importable from ``singlet.s1.atlas``,
 where the client lives with the index builder, and every public name of that module can be reached from here.

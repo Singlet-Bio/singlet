@@ -146,7 +146,7 @@ head(obj[[]])
 `singlet_search_cells()` counts and locates cells by their labels (cell type,
 chromosomal sex, genetic ancestry) and by their sample's metadata (tissue,
 disease, stage, organism, assay, ...); ontology terms match their descendants.
-`singlet_fetch_cells()` then loads just those cells.
+`singlet_fetch_cells()` then downloads the samples that hold them (whole, free, counted against the daily study limit) and keeps just those cells.
 
 ```{r cells}
 hits <- singlet_search_cells(list(cell_type = "T cell", sex = "female", tissue = "blood"))

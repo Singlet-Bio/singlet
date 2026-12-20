@@ -10,6 +10,7 @@ labels, so labels and features line up on ``col``):
 from __future__ import annotations
 
 import os
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Iterator, List, Optional, Tuple
@@ -26,6 +27,11 @@ def _req(url: str, method: str = "GET") -> urllib.request.Request:
 def is_s1(gse: str, base: str = DATA_BASE) -> bool:
     for prefix in ("s1", "store", "v2"):  # DUAL: the old v2/m/ prefix
         req = _req(f"{base}/{prefix}/m/{gse}.json", "HEAD")
+        u = urllib.parse.urlsplit(req.full_url)
+        from singlet.s1.transport import manifest_auth_headers
+
+        for k, v in manifest_auth_headers(u.scheme, u.netloc, "manifest").items():
+            req.add_header(k, v)
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
                 if r.status == 200:

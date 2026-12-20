@@ -8,6 +8,8 @@ Count matrices are decoded by a header-only C++ reader shared with the Singlet P
 ([`pip install singlet`](https://pypi.org/project/singlet/)); R is a thin Rcpp binding. Zstandard is bundled, so installing
 needs only a C++17 compiler.
 
+Downloads are free. Without a key you can open 100 studies a day per network address; with an API key from [singlet.bio/account](https://singlet.bio/account), set as `SINGLET_API_KEY` (or `set_api_key(key)`), you can open 1,000 a day.
+
 ## Install
 
 ```r
@@ -62,10 +64,10 @@ hits <- singlet_search_cells(list(cell_type = "T cell", sex = "female", tissue =
 hits                       # cells, samples and studies; hits$studies, hits$samples, hits$facets
 hits$unmapped              # how much of the atlas each sample-level filter cannot see
 
-# Fetch the matching cells (only their matrix chunks are downloaded)
+# Fetch the matching cells (the samples that hold them are downloaded whole, then filtered)
 sce <- singlet_fetch_cells(list(cell_type = "B cell", organism = "Homo sapiens", tissue = "blood"), max_cells = 2000)
 
-# Cells listed elsewhere (MCP get_cells_page / find_cells, Python atlas): (GSM, 0-based columns)
+# Cells listed elsewhere (MCP get_cells_page / find_cells, Python atlas): (GSM, 0-based columns); whole samples are read
 sce <- singlet_gather(list(list(gsm = "GSM4728858", columns = c(115L, 175L, 260L))))
 
 singlet_cell_fields()      # every searchable field and its coverage

@@ -18,7 +18,8 @@ singlet_cells(
   cell_type_min_score = 0,
   include_unvalidated = FALSE,
   sample_facts = TRUE,
-  io_threads = "auto"
+  io_threads = "auto",
+  whole_max = 48 * 1024^2
 )
 }
 \arguments{
@@ -57,6 +58,9 @@ local study or when the API cannot be reached the columns are absent. See \code{
 
 \item{io_threads}{Range requests in flight at once (see \code{\link{load}}): \code{"auto"} (8 over HTTP, 1 for a local
 study) or a whole number; 1 sends them one at a time.}
+
+\item{whole_max}{Members of a sample up to this many bytes are downloaded whole (default 48 MB); \code{Inf} downloads
+every sample whole, as \code{\link{load}} does.}
 }
 \value{
 A \code{SingleCellExperiment} (or \code{Seurat}) with one column per selected cell named

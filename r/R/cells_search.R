@@ -1,4 +1,4 @@
-# Atlas-wide cell search: the singlet.bio cell index (GET /api/cells, /api/cells/slice), the R counterpart of the MCP tools
+# Atlas-wide cell search: the singlet.bio cell index (GET /api/cells), the R counterpart of the MCP tools
 # search_cells / get_cells_page and of singlet.s1.atlas.gather() in Python.
 
 # GET <api>/<path>?<params> and parse the JSON answer. Cell search needs no key; one set with set_api_key() is sent.
@@ -220,75 +220,196 @@ print.singlet_contrast <- function(x, ...) {
 
 #' Fetch the cells a search matches
 #'
-#' Pages through \code{/api/cells/slice} (which cells of which samples match \code{where}) and loads just those cells from
-#' their \code{.s1} sample objects, study by study, into one object on the shared gene axis.
+#' Asks the singlet.bio cell index which samples hold cells that match \code{where} (counts per sample, no download), then
+#' downloads those samples whole, as \code{\link{load}} does, and keeps the cells that pass the cell-level part of
+#' \code{where} (\code{cell_type}, \code{sex}, \code{ancestry}, \code{n_umi}, \code{n_genes}). The server no longer gathers or
+#' decodes cells for scripts. Downloads are free; opening a study counts toward a daily limit (100 studies a day per network
+#' address, 1,000 with an API key), see \url{https://singlet.bio/docs#downloads}.
 #'
 #' @inheritParams singlet_search_cells
-#' @param max_cells Stop after this many cells (default 10,000). The count is taken in whole samples, so a few more may
-#'   be returned.
+#' @param max_cells Keep at most this many cells (default 10,000): a random subset of the matching cells of the samples
+#'   loaded, drawn after filtering with \code{seed}. Samples are loaded, most matching cells first, until they hold at least
+#'   \code{max_cells} cells.
+#' @param max_samples Load at most this many samples (default: as many as \code{max_cells} needs).
+#' @param seed Seed of the random subset (restored afterwards).
 #' @param as \code{"sce"} (default) or \code{"seurat"}.
 #' @param cache_dir Cache directory (see \code{\link{load}}).
 #' @param ... Passed to \code{\link{singlet_cells}} (for example \code{layers = TRUE} or \code{cell_type_level}).
 #' @return A \code{SingleCellExperiment} (or \code{Seurat}) with one column per cell, \code{colData} as in
 #'   \code{\link{singlet_cells}}; or \code{NULL} (invisibly) if nothing matches.
 #' @details Cells of one organism can be combined; give \code{organism} in \code{where} when the filter could match several.
+#'   Fields of the sample (\code{tissue}, \code{disease}, \code{study}, ...) choose the samples; they are not re-checked on
+#'   the cells. A cell type matches its descendants through the cell's Cell Ontology path, \code{sex} the chromosomal sex
+#'   call, \code{ancestry} the genetic ancestry call, and only called cells are kept.
 #' @examples
 #' \donttest{
 #' if (curl::has_internet() && requireNamespace("SingleCellExperiment", quietly = TRUE)) {
 #'   b_cells <- list(cell_type = "B cell", organism = "Homo sapiens", tissue = "blood")
-#'   sce <- singlet_fetch_cells(b_cells, max_cells = 50)
+#'   sce <- singlet_fetch_cells(b_cells, max_cells = 50, max_samples = 1)
 #' }
 #' }
 #' @seealso \code{\link{singlet_search_cells}}, \code{\link{singlet_gather}}
 #' @export
 singlet_fetch_cells <- function(where, max_cells = 10000L, include_low_qc = FALSE, as = c("sce", "seurat"),
-                                cache_dir = NULL, ...) {
+                                cache_dir = NULL, max_samples = NULL, seed = 1L, ...) {
     as <- match.arg(as)
-    pages <- singlet_cells_slice(where, max_cells = max_cells, include_low_qc = include_low_qc)
-    if (length(pages$cells) == 0L) {
+    plan <- singlet_cells_slice(where, max_cells = max_cells, include_low_qc = include_low_qc, max_samples = max_samples)
+    if (nrow(plan$samples) == 0L) {
         message("singlet_fetch_cells: no cells match")
         return(invisible(NULL))
     }
-    singlet_gather(pages$cells, gse = pages$gse, as = as, cache_dir = cache_dir, ...)
+    keep <- .singlet_cell_matcher(plan$query_where, plan$filters)
+    cache <- .singlet_cache_dir(cache_dir)
+    extra <- list(...)
+    if (is.null(extra$whole_max)) extra$whole_max <- Inf  # whole samples, as load() does
+    sces <- list()
+    for (s in unique(plan$samples$gse_id)) {
+        study <- singlet_study(s, cache_dir = cache_dir)
+        for (g in plan$samples$gsm_id[plan$samples$gse_id == s]) {
+            r <- do.call(singlet_cells, c(list(study, where = keep, samples = g, cache_dir = cache_dir), extra))
+            if (ncol(r) > 0L) sces[[length(sces) + 1L]] <- r
+        }
+    }
+    if (length(sces) == 0L) {
+        message("singlet_fetch_cells: no cells match")
+        return(invisible(NULL))
+    }
+    sce <- if (length(sces) == 1L) sces[[1L]] else .combine_sces(sces)
+    if (!is.null(max_cells) && ncol(sce) > max_cells) {
+        sce <- sce[, .singlet_seeded_subset(ncol(sce), max_cells, seed)]
+    }
+    if (as == "seurat") return(.sce_to_seurat(sce))
+    sce
 }
 
-#' Which cells of which samples match a filter
+# A sorted random subset of 1..n of size k, drawn with `seed`; the caller's RNG state is put back.
+.singlet_seeded_subset <- function(n, k, seed) {
+    had <- exists(".Random.seed", envir = globalenv(), inherits = FALSE)
+    if (had) old <- get(".Random.seed", envir = globalenv())
+    on.exit(if (had) assign(".Random.seed", old, envir = globalenv()) else if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) rm(".Random.seed", envir = globalenv()))
+    set.seed(seed)
+    sort(sample.int(n, k))
+}
+
+#' Which samples hold cells that match a filter
+#'
+#' The planning step of \code{\link{singlet_fetch_cells}}: counts per sample from the cell index (\code{GET /api/cells}),
+#' most matching cells first, no download.
 #'
 #' @inheritParams singlet_fetch_cells
-#' @param page_cells Cells per page requested from the server (at most 10,000).
-#' @return A list: \code{cells}, a list of \code{list(gsm, columns)} with 0-based matrix columns (the form
-#'   \code{\link{singlet_gather}} takes); \code{gse}, a named character vector GSM -> GSE; \code{total}, the cells the filter
-#'   matches; and \code{complete}, whether every matching cell was listed.
+#' @param page_cells Samples requested per page (at most 500).
+#' @return A list: \code{samples}, a data frame \code{gsm_id}, \code{gse_id}, \code{cells} (matching cells per sample, as the
+#'   index counts them); \code{total}, the cells the filter matches; \code{complete}, whether every matching sample is
+#'   listed; and the normalized filter the cell-level match is built from (\code{query_where}, \code{filters}).
 #' @rdname singlet_fetch_cells
 #' @export
-singlet_cells_slice <- function(where, max_cells = 10000L, include_low_qc = FALSE, page_cells = 5000L) {
+singlet_cells_slice <- function(where, max_cells = 10000L, include_low_qc = FALSE, page_cells = 500L, max_samples = NULL) {
     w <- .singlet_where_json(where)
-    cells <- list()
-    gse <- character(0)
+    rows <- list()
     n <- 0
-    cursor <- NULL
+    offset <- 0L
     total <- NA_real_
+    n_samples <- Inf
+    first <- NULL
     repeat {
-        p <- .singlet_api_json("cells/slice", list(where = w, cursor = cursor,
-                                                   page_cells = as.integer(min(page_cells, max(1, max_cells - n))),
-                                                   include_low_qc = if (isTRUE(include_low_qc)) "true" else NULL),
-                               what = "cell slice")
-        total <- as.numeric(p$progress$cells_total %||% total)
-        for (o in p$objects) gse[[o$gsm_id]] <- o$gse_id
-        for (cc in p$cells) {
-            cols <- as.integer(unlist(cc[[2L]]))
-            cells[[length(cells) + 1L]] <- list(gsm = cc[[1L]], columns = cols)
-            n <- n + length(cols)
+        p <- .singlet_api_json("cells", list(where = w, include_low_qc = if (isTRUE(include_low_qc)) "true" else NULL,
+                                             limit = as.integer(min(page_cells, 500L)), offset = offset),
+                               what = "cell search")
+        if (is.null(first)) {
+            first <- p
+            total <- as.numeric(p$totals$cells %||% NA_real_)
+            n_samples <- as.numeric(p$totals$samples %||% Inf)
         }
-        cursor <- p$next_cursor
-        if (is.null(cursor) || n >= max_cells) break
+        got <- p$samples %||% list()
+        for (r in got) {
+            rows[[length(rows) + 1L]] <- r
+            n <- n + as.numeric(r$cells)
+            if ((!is.null(max_samples) && length(rows) >= max_samples) || n >= max_cells) break
+        }
+        offset <- offset + length(got)
+        if (length(got) == 0L || offset >= n_samples || n >= max_cells || (!is.null(max_samples) && length(rows) >= max_samples)) break
     }
-    list(cells = cells, gse = gse, total = total, complete = is.null(cursor))
+    samples <- .rows_to_df(rows, c("gsm_id", "gse_id", "cells"))
+    samples$cells <- as.numeric(samples$cells)
+    list(samples = samples, total = total, complete = length(rows) >= n_samples,
+         query_where = first$query$where, filters = first$filters)
+}
+
+# The cell-level part of a normalized search filter (the answer's `query$where` tree and `filters`) as a function of a cells table:
+# cell_type (the cell's Cell Ontology path holds the term or its ancestor, so descendants match), sex (sex_chrom), ancestry
+# (ancestry_hancestro), n_umi (exon + intron) and n_genes ranges, and the cell is called. Sample and study fields choose the
+# samples on the server and do not constrain cells here (a not/or that mixes them keeps every cell).
+.singlet_cell_matcher <- function(qwhere, filters) {
+    vals <- list()
+    for (f in filters %||% list()) {
+        for (v in f$values %||% list()) {
+            vals[[paste(f$field, v$value, sep = "\r")]] <- unique(c(unlist(v$ids), unlist(v$labels), v$value, unlist(f$covered)))
+        }
+    }
+    terms <- function(field, any) {
+        out <- unlist(lapply(any, function(a) vals[[paste(field, a, sep = "\r")]] %||% a))
+        unique(out[!is.na(out)])
+    }
+    leaf <- function(nd, df) {
+        n <- nrow(df)
+        f <- nd$field
+        if (identical(f, "cell_type")) {
+            if (is.null(df$cell_type_path)) return(NULL)
+            path <- paste0(">", df$cell_type_path, ">")
+            ids <- terms(f, unlist(nd$any))
+            m <- rep(FALSE, n)
+            for (id in ids) m <- m | grepl(paste0(">", id, ">"), path, fixed = TRUE)
+            m
+        } else if (identical(f, "sex") || identical(f, "ancestry")) {
+            col <- if (f == "sex") df$sex_chrom else df$ancestry_hancestro
+            if (is.null(col)) return(NULL)
+            tolower(as.character(col)) %in% tolower(terms(f, unlist(nd$any)))
+        } else if (identical(f, "n_umi") || identical(f, "n_genes")) {
+            x <- if (f == "n_umi") {
+                if (is.null(df$n_umi_exon)) return(NULL)
+                df$n_umi_exon + if (is.null(df$n_umi_intron)) 0 else df$n_umi_intron
+            } else {
+                if (is.null(df$n_feat_exon)) return(NULL)
+                df$n_feat_exon
+            }
+            m <- rep(TRUE, n)
+            if (!is.null(nd$min)) m <- m & x >= nd$min
+            if (!is.null(nd$max)) m <- m & x <= nd$max
+            m
+        } else {
+            NULL
+        }
+    }
+    ev <- function(nd, df) {
+        if (!is.null(nd$and)) {
+            ms <- Filter(Negate(is.null), lapply(nd$and, ev, df = df))
+            return(if (length(ms)) Reduce(`&`, ms) else NULL)
+        }
+        if (!is.null(nd$or)) {
+            ms <- lapply(nd$or, ev, df = df)
+            return(if (length(ms) == 0L || any(vapply(ms, is.null, TRUE))) NULL else Reduce(`|`, ms))
+        }
+        if (!is.null(nd$not)) {
+            m <- ev(nd$not, df)
+            return(if (is.null(m)) NULL else !m)
+        }
+        if (!is.null(nd$field)) return(leaf(nd, df))
+        NULL
+    }
+    function(df) {
+        m <- if (is.null(qwhere)) NULL else ev(qwhere, df)
+        if (is.null(m)) m <- rep(TRUE, nrow(df))
+        m[is.na(m)] <- FALSE
+        if (!is.null(df$called)) m <- m & (df$called %in% TRUE)
+        m
+    }
 }
 
 #' Load given cells from any number of samples into one object
 #'
-#' @param cells A list of \code{list(gsm, columns)} (0-based matrix columns, as \code{\link{singlet_cells_slice}}, the MCP
+#' Each sample is downloaded whole (as \code{\link{load}} does, with its cache) and only the given columns are kept.
+#'
+#' @param cells A list of \code{list(gsm, columns)} (0-based matrix columns, as the MCP
 #'   tools \code{get_cells_page} / \code{find_cells} and Python's \code{atlas.gather()} use), or a named list
 #'   \code{GSM = columns}.
 #' @param gse Optional named character vector GSM -> GSE; looked up when missing.
@@ -330,7 +451,9 @@ singlet_gather <- function(cells, gse = NULL, as = c("sce", "seurat"), cache_dir
 .singlet_cells_by_column <- function(gse, cols_by_gsm, cache_dir = NULL, ...) {
     parts <- lapply(names(cols_by_gsm), function(g) {
         cols <- cols_by_gsm[[g]]
-        singlet_cells(gse, where = function(df) (seq_len(nrow(df)) - 1L) %in% cols, samples = g, cache_dir = cache_dir, ...)
+        extra <- list(...)
+        if (is.null(extra$whole_max)) extra$whole_max <- Inf  # the whole sample, as load() does
+        do.call(singlet_cells, c(list(gse, where = function(df) (seq_len(nrow(df)) - 1L) %in% cols, samples = g, cache_dir = cache_dir), extra))
     })
     if (length(parts) == 1L) parts[[1L]] else .combine_sces(parts)
 }

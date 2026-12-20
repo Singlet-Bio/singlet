@@ -9,7 +9,7 @@ files. Everything loads as [AnnData](https://anndata.readthedocs.io/), ready
 for scanpy or PyTorch. Browse the catalog at [singlet.bio](https://singlet.bio).
 
 - **Data: CC0** (public domain) — **Code: MIT**.
-- Downloads need no login and no API key.
+- Downloads are free. Without a key you can open 100 studies a day per network address; with an API key from [singlet.bio/account](https://singlet.bio/account), set as `SINGLET_API_KEY` (or `singlet.set_api_key(key)`), 1,000 a day.
 
 ## Install
 

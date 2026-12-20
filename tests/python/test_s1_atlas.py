@@ -767,3 +767,45 @@ def test_organism_comes_from_a_stored_study_meta_too():
         gm = atlas._study_gsm_meta({"study_files": {"study_meta.json": ent}})
         assert gm["GSM1"]["organism"] == "Homo sapiens"
     assert atlas._study_gsm_meta({}) == {}
+
+
+# ----------------------------------------------------------------------------------------------------------------------- whole-sample gather
+def test_gather_whole_samples_matches_direct(built, monkeypatch):
+    """The remote path (whole samples through the study reader, requested cells kept) returns the same counts as the range reads."""
+    root, _s, _res, idx = built
+    df = idx.find({"cell_type": "CL:0000084"}, limit=None)
+    direct = atlas.gather(df, base=str(root), via="direct", index=idx)
+    monkeypatch.setattr(
+        atlas, "_use_worker", lambda via, base: True
+    )  # act as the remote case on the local fixture
+    whole = atlas.gather(df, base=str(root), index=idx)
+    assert whole.uns["singlet_gather"]["via"] == "whole_samples"
+    assert whole.n_obs == len(df)
+    assert whole.obs_names.tolist() == direct.obs_names.tolist()
+    assert whole.obs["col"].tolist() == direct.obs["col"].tolist() and "gsm_id" in whole.obs
+    assert list(whole.var_names) == list(direct.var_names)
+    assert (whole.X != direct.X).nnz == 0
+    assert (whole.layers["spliced"] != direct.layers["spliced"]).nnz == 0
+
+
+def test_gather_worker_via_is_deprecated(built, monkeypatch):
+    root, _s, _res, idx = built
+    df = idx.find({"samples": ["GSM9000001"]}, limit=5)
+    monkeypatch.setattr(atlas, "_use_worker", lambda via, base: via == "auto")
+    with pytest.warns(DeprecationWarning, match="whole"):
+        a = atlas.gather(df, base=str(root), via="worker", index=idx, modalities=["counts"])
+    assert a.n_obs == 5 and a.uns["singlet_gather"]["via"] == "whole_samples"
+
+
+def test_a_410_names_the_downloads_page(monkeypatch):
+    import io
+    import urllib.error
+
+    def boom(req, timeout=None):
+        raise urllib.error.HTTPError(
+            req.full_url, 410, "Gone", {}, io.BytesIO(b'{"error":"retired"}')
+        )
+
+    monkeypatch.setattr("urllib.request.urlopen", boom)
+    with pytest.raises(atlas.IndexError_, match="singlet.bio/docs#downloads"):
+        atlas._post("https://data.singlet.bio", "/s1/cidx/gather", {})
