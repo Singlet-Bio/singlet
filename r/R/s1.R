@@ -102,12 +102,39 @@
 
 .s1_hdr_range <- function(range) sprintf("bytes=%.0f-%.0f", range[[1L]], range[[2L]])
 
-.s1_handle <- function(range = NULL, if_none_match = NULL) {
+# "Bearer <key>" header for a study-manifest URL on https://data.singlet.bio when a key is configured; empty otherwise (other
+# hosts, plain http and sample objects never get the key).
+.s1_auth_header <- function(url, key = .singlet_api_key()) {
+    if (!is.character(key) || length(key) != 1L || is.na(key) || !nzchar(key)) return(list())
+    if (!grepl("^https://data\\.singlet\\.bio/(s1|v2)/m/[^/?#]+\\.json$", url, ignore.case = TRUE)) return(list())
+    list(Authorization = paste("Bearer", key))
+}
+
+# Stop with the server's message on a daily-limit 429 or a bad-key 401 (manifest requests only); other answers fall through.
+.s1_check_limit <- function(status, body, url) {
+    if (!status %in% c(401L, 429L) || !grepl("^https://data\\.singlet\\.bio/", url, ignore.case = TRUE)) return(invisible())
+    d <- tryCatch(jsonlite::fromJSON(rawToChar(body)), error = function(e) NULL)
+    err <- if (is.list(d)) d$error else NULL
+    msg <- if (is.list(d) && is.character(d$message)) d$message[[1L]] else ""
+    if (status == 429L && identical(err, "study_limit")) {
+        .s1_stop(paste0(if (nzchar(msg)) msg else "Daily study limit reached", ". An API key from https://singlet.bio/account ",
+                        "raises the limit; set SINGLET_API_KEY or call set_api_key()."), "singlet_s1_study_limit")
+    }
+    if (status == 401L && identical(err, "bad_key")) {
+        .s1_stop(paste0("The API key is invalid", if (nzchar(msg)) paste0(": ", msg) else "",
+                        ". Check SINGLET_API_KEY, ~/.singlet/api_key or set_api_key(); create a key at https://singlet.bio/account."),
+                 "singlet_s1_bad_key")
+    }
+    invisible()
+}
+
+.s1_handle <- function(range = NULL, if_none_match = NULL, auth = list()) {
     h <- curl::new_handle()
     curl::handle_setopt(h, timeout = 300, connecttimeout = 30, followlocation = TRUE, maxredirs = 3L)
     hdr <- list("User-Agent" = .singlet_user_agent(), "Accept-Encoding" = "identity")
     if (!is.null(range)) hdr[["Range"]] <- .s1_hdr_range(range)
     if (!is.null(if_none_match)) hdr[["If-None-Match"]] <- if_none_match
+    hdr <- c(hdr, auth)
     do.call(curl::handle_setheaders, c(list(h), hdr))
     h
 }
@@ -193,10 +220,17 @@
     .s1_require_curl()
     url <- paste0(tr$base, "/", key)
     last <- NULL
+    auth <- .s1_auth_header(url)
+    is_manifest <- grepl("^(s1|v2)/m/[^/]+\\.json$", key)
     for (attempt in 0:retries) {
-        res <- tryCatch(curl::curl_fetch_memory(url, .s1_handle(range, if_none_match)), error = function(e) e)
+        res <- tryCatch(curl::curl_fetch_memory(url, .s1_handle(range, if_none_match, auth)), error = function(e) e)
         if (inherits(res, "error")) {
             last <- conditionMessage(res)
+        } else if (is_manifest && res$status_code %in% c(401L, 429L) && {
+            .s1_check_limit(res$status_code, res$content, url)
+            FALSE
+        }) {
+            NULL
         } else if (res$status_code %in% c(429L, 500L, 502L, 503L, 504L)) {
             last <- sprintf("HTTP %d", res$status_code)
         } else {
@@ -1155,6 +1189,8 @@ singlet_study_modalities <- function(x, gsm = NULL) {
 #' @param modalities Which matrices to fetch (default \code{"counts"}, plus the layers with \code{layers = TRUE}); see
 #'   \code{\link{load}}. Only the chunk runs of those members that hold the selected cells are downloaded.
 #' @param max_cells Keep at most this many cells per sample (the largest libraries first).
+#' @param whole_max Members of a sample up to this many bytes are downloaded whole (default 48 MB); \code{Inf} downloads
+#'   every sample whole, as \code{\link{load}} does.
 #' @param as \code{"sce"} (default) or \code{"seurat"}.
 #' @param cache_dir Cache directory (see \code{\link{load}}).
 #' @param cell_type_level,cell_type_min_score Deepest level of \code{cell_type} (default 2) and an extra minimum path score for
@@ -1182,7 +1218,8 @@ singlet_study_modalities <- function(x, gsm = NULL) {
 #' @export
 singlet_cells <- function(x, where = NULL, samples = NULL, columns = NULL, layers = FALSE, max_cells = NULL,
                           as = c("sce", "seurat"), cache_dir = NULL, modalities = NULL, cell_type_level = 2L,
-                          cell_type_min_score = 0, include_unvalidated = FALSE, sample_facts = TRUE, io_threads = "auto") {
+                          cell_type_min_score = 0, include_unvalidated = FALSE, sample_facts = TRUE, io_threads = "auto",
+                          whole_max = 48 * 1024^2) {
     as <- match.arg(as)
     cond <- substitute(where)
     caller <- parent.frame()
@@ -1224,7 +1261,7 @@ singlet_cells <- function(x, where = NULL, samples = NULL, columns = NULL, layer
         if (!is.null(max_cells)) idx <- utils::head(idx, max_cells)
         idx
     }
-    res <- .s1_read_samples(study, gsms, axis, n_genes, keep_fun, .s1_members_for(mods), 0L,
+    res <- .s1_read_samples(study, gsms, axis, n_genes, keep_fun, .s1_members_for(mods), 0L, whole_max = whole_max,
                             io_threads = .s1_io_threads(io_threads, study$transport))
     ok <- Filter(function(r) is.null(r$skipped) && !.s1_sample_empty(r), res)
     if (length(ok) == 0L) {

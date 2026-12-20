@@ -17,9 +17,11 @@ The previously set key (invisibly), or \code{NULL}.
 Natural-language search (\code{\link{find}}) is AI-interpreted and
 rate-limited per client. Heavy use needs an API key created at
 \url{https://singlet.bio/account}. The key is sent as a bearer token on
-search requests only; downloads and \code{\link{load}} never need one.
+search requests and on study-manifest requests to \code{data.singlet.bio}
+(it raises the daily limit of studies you can open from 100 to 1,000);
+downloads and \code{\link{load}} work without one.
 When no key has been set with this function, the \code{SINGLET_API_KEY}
-environment variable is used.
+environment variable is used, then the first line of \code{~/.singlet/api_key}.
 }
 \examples{
 \dontrun{

@@ -55,7 +55,14 @@
 .singlet_api_key <- function() {
     k <- .singlet_key_env$key
     if (!is.null(k) && nzchar(k)) return(k)
-    trimws(Sys.getenv("SINGLET_API_KEY", unset = ""))
+    env <- trimws(Sys.getenv("SINGLET_API_KEY", unset = ""))
+    if (nzchar(env)) return(env)
+    f <- file.path(path.expand("~"), ".singlet", "api_key")
+    if (file.exists(f)) {
+        l <- tryCatch(readLines(f, n = 1L, warn = FALSE), error = function(e) character())
+        if (length(l) == 1L && !is.na(l)) return(trimws(l))
+    }
+    ""
 }
 
 #' Set the API key used for natural-language search
@@ -63,9 +70,11 @@
 #' Natural-language search (\code{\link{find}}) is AI-interpreted and
 #' rate-limited per client. Heavy use needs an API key created at
 #' \url{https://singlet.bio/account}. The key is sent as a bearer token on
-#' search requests only; downloads and \code{\link{load}} never need one.
+#' search requests and on study-manifest requests to \code{data.singlet.bio}
+#' (it raises the daily limit of studies you can open from 100 to 1,000);
+#' downloads and \code{\link{load}} work without one.
 #' When no key has been set with this function, the \code{SINGLET_API_KEY}
-#' environment variable is used.
+#' environment variable is used, then the first line of \code{~/.singlet/api_key}.
 #'
 #' @param key Character API key (\code{"sk_live_..."}), or \code{NULL} to
 #'   clear a previously set key.
@@ -845,6 +854,9 @@ singlet_find <- find
                 "search request was rejected (HTTP %d); check SINGLET_API_KEY",
                 res$status_code
             ), call. = FALSE)
+        }
+        if (res$status_code == 410L) {
+            stop(sprintf("%s: singlet.bio no longer serves this to scripts (HTTP 410). Download whole samples instead; see https://singlet.bio/docs#downloads", what), call. = FALSE)
         }
         if (res$status_code >= 400L) {
             stop(sprintf("%s failed (%s): HTTP %d",

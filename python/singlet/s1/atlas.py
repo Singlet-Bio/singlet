@@ -6,7 +6,7 @@
     from singlet.s1 import atlas
     cells = atlas.find_cells(organism="Homo sapiens", cell_type="CL:0000084", tissue="UBERON:0002048", min_umi=1000)
     n     = atlas.count_cells(organism="Homo sapiens", cell_type="CL:0000084", by=["tissue"])
-    adata = atlas.gather(cells.head(5000), modalities=["counts"])      # one streamed request to data.singlet.bio/s1/cidx/gather
+    adata = atlas.gather(cells.head(5000), modalities=["counts"])      # loads the whole samples of those cells, keeps the cells
 
 Three parts:
 
@@ -14,8 +14,9 @@ Three parts:
 * **Builder** (:func:`build_index`): manifests + cells tables + label sidecars -> one index version
   written in the server layout (``s1/cidx/...``); runs on the pilot locally and on a cluster for the atlas.
 * **Client**: :class:`Index` evaluates queries itself (local directory or ranged reads of the shards) with the same semantics as
-  the Worker endpoint ``POST /s1/cidx/query``; :func:`gather` builds an AnnData from the Worker's streamed ``POST /s1/cidx/gather``
-  response, or (``via="direct"``) from its own range requests.
+  the Worker endpoint ``POST /s1/cidx/query`` (counts and cell lists; the server no longer gathers or decodes cells for scripts).
+  :func:`gather` downloads each requested sample whole, like ``singlet.load``, and keeps the requested cells; a local index
+  directory, or ``via="direct"``, reads the same cells with its own range requests.
 
 A cell is ``(so, col)``: ``so`` = the sample ordinal (u32, assigned once per GSM, never reused), ``col`` = the cell's column in the
 sample's ``cells`` table / matrix column order.
@@ -31,6 +32,7 @@ import re
 import struct
 import threading
 import time
+import warnings
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -1230,9 +1232,11 @@ def _transport(base: Optional[str]):
     return T.make_transport(base) if base else T.make_transport()
 
 
-def _get(t, key: str, off: Optional[int] = None, length: Optional[int] = None) -> bytes:
+def _get(
+    t, key: str, off: Optional[int] = None, length: Optional[int] = None, kind: str = "cidx"
+) -> bytes:
     if off is None:
-        return bytes(t.get(key, None, kind="cidx").body)
+        return bytes(t.get(key, None, kind=kind).body)
     if length is None or length <= 0:
         return b""
     return bytes(t.get(key, (off, off + length - 1), kind="cidx").body)
@@ -1659,12 +1663,16 @@ def build_index(
     meta = _read_sample_meta(sample_meta)
     ont = ontology or Ontology()
     fspecs = load_features(features)
+    from . import transport as _T
+
     samples: List[_SampleIn] = []
     for gse in gses:
         try:
-            doc = json.loads(_get(t, f"s1/m/{gse}.json").decode("utf-8"))
+            doc = json.loads(_get(t, f"s1/m/{gse}.json", kind="manifest").decode("utf-8"))
+        except (_T.StudyLimitError, _T.InvalidKeyError):
+            raise
         except Exception:  # DUAL: studies still published under the old v2/m/ prefix
-            doc = json.loads(_get(t, f"v2/m/{gse}.json").decode("utf-8"))
+            doc = json.loads(_get(t, f"v2/m/{gse}.json", kind="manifest").decode("utf-8"))
         gm = _study_gsm_meta(doc)
         av = annot_version or doc.get("annotations_default")
         for sd in doc["samples"]:
@@ -3069,6 +3077,11 @@ def _post(
         except Exception:  # noqa: BLE001
             pass
         msg = j.get("message") or j.get("error")
+        if e.code == 410:
+            raise IndexError_(
+                f"{path}: HTTP 410: singlet.bio no longer serves this to scripts. Download whole samples instead "
+                f"(singlet.load, atlas.gather); see https://singlet.bio/docs#downloads"
+            ) from e
         if e.code == 429 and not key:
             msg = f"{msg or e.reason} (anonymous allowance; set $SINGLET_API_KEY or save a key in ~/.singlet/api_key, from https://singlet.bio/account)"
         if j.get("plan"):
@@ -3166,7 +3179,10 @@ def find_cells(
     ``ranges`` take any range field or registered feature (``{"hallmark_hypoxia": [0.3, None]}``). The result's ``attrs`` hold
     ``eligible`` (matching cells in the selected studies), ``studies``, ``cursor``: pass ``cursor=df.attrs["cursor"]`` for the
     next, disjoint page of the same sample. Through the Worker every request returns at most 10,000 cells from at most 10
-    studies; a larger ``n`` is fetched as several pages (each a request, under the rate limits)."""
+    studies; a larger ``n`` is fetched as several pages (each a request, under the rate limits).
+
+    This asks the index which cells match (metadata only, no counts); use :func:`gather` to load them. The index query
+    ``return="cells"`` is still served; ``count_cells`` is the cheaper question when only numbers are needed."""
     import pandas as pd
 
     w = _query_json(
@@ -3661,6 +3677,76 @@ def _sum_trailers(ts: List[dict]) -> dict:
     } | {"ok": all(t.get("ok", True) for t in ts)}
 
 
+def _gather_whole_samples(
+    idx: "Index", want: Dict[int, np.ndarray], mods, genes, *, explicit, base, threads, verbose
+) -> "anndata.AnnData":
+    """The remote :func:`gather`: open each study (one manifest GET, counted once a day), read each requested sample whole through
+    the ``singlet.load`` path and keep only the requested columns. Nothing is gathered or decoded on the server."""
+    import anndata as ad
+    import pandas as pd
+
+    from . import client as C
+
+    entries = {s: idx.sample(s) for s in want}
+    builds = {e["organism"] for e in entries.values()}
+    if len(builds) > 1:
+        raise IndexError_(f"cells from several organisms ({sorted(builds)}): gather one organism at a time")
+    order = sorted(want, key=lambda s: (gse_num(entries[s]["gse"]), s))
+    studies: Dict[str, Any] = {}
+    parts: List["anndata.AnnData"] = []
+    t0 = time.time()
+    for so in order:
+        e = entries[so]
+        gse, gsm, cols = e["gse"], e["gsm"], want[so]
+        st = studies.get(gse)
+        if st is None:
+            st = studies[gse] = C.open_study(gse, base=base)
+        a = st.cells(
+            lambda df, cols=cols: np.isin(np.arange(len(df)), cols),  # rows of the cells table = matrix columns
+            samples=[gsm],
+            modalities=list(mods) if explicit else None,  # the default degrades per sample, as singlet.load does
+            layers=True,
+            genes=genes,
+            threads=threads,
+            whole_max=1 << 62,  # the whole sample, like singlet.load
+        )
+        if a.n_obs != len(cols):
+            warnings.warn(
+                f"{gsm}: {len(cols) - a.n_obs} of {len(cols)} requested cells were not found in the sample", UserWarning, stacklevel=3
+            )
+        if a.n_obs == 0:
+            continue
+        col = a.obs["column"].to_numpy(dtype=np.int64)
+        a.obs["barcode"] = np.asarray(a.obs_names, dtype=object)
+        a.obs["gsm"] = gsm
+        a.obs["gse"] = gse
+        a.obs["so"] = so
+        a.obs["col"] = col
+        a.obs_names = pd.Index([f"{gsm}_{c}" for c in col], dtype=object)
+        parts.append(a)
+        if verbose:
+            print(f"  [singlet.atlas] {gsm}: {a.n_obs:,} of {int(e.get('n_called') or 0):,} called cells kept")
+    if not parts:
+        raise IndexError_("none of the requested cells could be read")
+    adata = parts[0] if len(parts) == 1 else ad.concat(parts, join="outer", fill_value=0, merge="first", uns_merge=None)
+    adata.uns["singlet_gather"] = {
+        "index_version": idx.version,
+        "modalities": list(mods),
+        "samples": len(parts),
+        "via": "whole_samples",
+        "seconds_fetch": round(time.time() - t0, 3),
+    }
+    feats = {}
+    for p in parts:
+        for k, v in (p.uns.get("obsm_features") or {}).items():
+            if k in feats and list(feats[k]) != list(v):
+                raise IndexError_(f"{k}: samples differ in their feature list; gather them separately")
+            feats[k] = v
+    if feats:
+        adata.uns["obsm_features"] = feats
+    return adata
+
+
 def gather(
     cells,
     *,
@@ -3682,17 +3768,29 @@ def gather(
 
     ``cells``: a :func:`find_cells` DataFrame, ``[(gsm_or_so, [cols...]), ...]`` or ``{gsm_or_so: cols}``. ``modalities``: the
     ``singlet.s1.client`` vocabulary (default counts + spliced + unspliced; also splice_junctions, mt, vdj -> ``obsm``).
-    ``via="worker"`` streams everything from ``POST /s1/cidx/gather`` in one request (the Worker reads R2 in parallel inside
-    Cloudflare); ``via="direct"`` issues the same coalesced range requests from here, ``io_threads`` at a time (``"auto"``: 8 over
-    HTTP, 1 from a local directory; ``threads`` is the decoders'). Prefixes of matrices already seen are cached on
-    disk and not fetched again. The Worker serves at most 10,000 cells from at most 10 studies per request: more are fetched in
-    several requests of at most ``batch_cells`` cells and ``batch_studies`` studies (each a request under the rate limits)."""
+
+    Against singlet.bio the samples that hold the cells are downloaded whole (the same path as ``singlet.load``, with its local
+    cache; opening a study counts toward the daily study limit, see https://singlet.bio/docs#downloads) and only the requested
+    cells are kept. The server does not gather or decode cells for scripts any more. ``obs`` has ``gsm_id``, ``gsm``, ``gse``,
+    ``so``, ``col`` (the cell's column in its sample) and the per-cell labels of ``singlet.load``. ``genes`` keeps those genes.
+
+    From a local index directory (or ``via="direct"``) the cells are read with range requests, ``io_threads`` at a time
+    (``"auto"``: 8 over HTTP, 1 from a local directory; ``threads`` is the decoders'), and prefixes of matrices already seen are
+    cached on disk. ``via="worker"`` is deprecated and now means the whole-sample path above."""
     import anndata as ad
     import pandas as pd
     import scipy.sparse as sp
 
     from .client import _resolver_for
 
+    if via == "worker":
+        warnings.warn(
+            'gather(via="worker") is deprecated: singlet.bio no longer gathers cells on the server. The samples that hold the '
+            "cells are now downloaded whole and the requested cells are kept (see https://singlet.bio/docs#downloads).",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        via = "auto"
     mods = normalize_modalities(modalities)
     members = members_for(mods)
     idx = index or Index.open(version, base=base)
@@ -3700,6 +3798,10 @@ def gather(
     n_total = sum(len(v) for v in want.values())
     if max_cells is not None and n_total > max_cells:
         raise IndexError_(f"{n_total:,} cells requested, more than max_cells={max_cells:,}")
+    if _use_worker(via, base):
+        return _gather_whole_samples(
+            idx, want, mods, genes, explicit=modalities is not None, base=base, threads=threads, verbose=verbose
+        )
     sos = sorted(want)
     entries = [idx.sample(s) for s in sos]
     builds = {e["organism"] for e in entries}
@@ -3708,7 +3810,6 @@ def gather(
             f"cells from several organisms ({sorted(builds)}): gather one organism at a time"
         )
     pc = _PrefixCache()
-    worker = _use_worker(via, base)
     if batch_cells is None:
         batch_cells = MAX_CELLS_PER_REQUEST
     # batches under the per-request caps (cells and studies); samples are taken study by study, and a sample bigger than a batch
@@ -3766,24 +3867,11 @@ def gather(
         t0 = time.time()
         plan = plan_gather(b_entries, bw, members, have)
         trailer: dict = {}
-        if worker:
-            body = {
-                "version": idx.version,
-                "cells": [[s, bw[s].tolist()] for s in b_sos],
-                "modalities": list(mods),
-                "have_prefix": have,
-            }
-            resp = _post(base, "/s1/cidx/gather", body, api_key=api_key, stream=True)
-            with resp:
-                head, got, trailer = read_gather_stream(resp)
-            if [s["so"] for s in head["samples"]] != b_sos:
-                raise IndexError_("the Worker planned other samples than were asked for")
-        else:
-            got = _fetch_direct(idx, plan, io_threads=io_threads)
+        got = _fetch_direct(idx, plan, io_threads=io_threads)
         totals["seconds_fetch"] += time.time() - t0
         totals["planned_bytes"] += plan["bytes"]
         totals["planned_reads"] += len(plan["reads"])
-        totals["requests"] += 1 if worker else len(plan["reads"])
+        totals["requests"] += len(plan["reads"])
         if trailer:
             totals["trailers"].append(trailer)
         if trailer.get("errors"):
@@ -3938,7 +4026,7 @@ def gather(
         "index_version": idx.version,
         "modalities": list(mods),
         "samples": len(sos),
-        "via": "worker" if worker else "direct",
+        "via": "direct",
         "batches": len(batches),
         "planned_bytes": totals["planned_bytes"],
         "planned_reads": totals["planned_reads"],

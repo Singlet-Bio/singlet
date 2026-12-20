@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Read the cells downloaded from singlet.bio (the search page's Download, or /api/cells/export) into one AnnData.
+"""Read cells downloaded earlier from singlet.bio (the zips the search page offered; the server no longer builds them for scripts) into one AnnData.
 
 A download is a zip (or the folder it unpacks to) holding ``matrix.mtx.gz`` (genes x cells, 10x layout),
 ``features.tsv.gz``, ``barcodes.tsv.gz``, ``obs.tsv.gz`` (every cell's labels and its sample's facts) and

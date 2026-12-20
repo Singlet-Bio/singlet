@@ -7,6 +7,20 @@ All notable changes to the singlet project.
 This release carries loader and catalog features only. The native engine is the same as 1.4.12 and does not include
 the read-1 encoder fix, which is held for a separate 1.4.13 release.
 
+**Free whole-sample downloads, with a daily study limit.** Opening a study (the `s1/m/<GSE>.json` manifest) counts once per person
+per UTC day: 100 studies a day per network address without a key, 1,000 with an API key (`SINGLET_API_KEY`,
+`singlet.set_api_key(key)` or `~/.singlet/api_key`; in R `set_api_key()`). The key goes only on manifest requests to
+`https://data.singlet.bio`. Past the limit the loader raises `StudyLimitError` (R: class `singlet_s1_study_limit`) with the
+server's message and the reset time; a rejected key raises `InvalidKeyError` (`singlet_s1_bad_key`).
+
+**Changed.** singlet.bio no longer gathers or decodes cells on the server for scripts (`/s1/cidx/gather`, `/s1/cidx/export`,
+`/api/cells/slice` and `/api/cells/export` answer 410). `atlas.gather` now loads the samples that hold the requested cells whole,
+through the same reader and cache as `singlet.load`, and keeps the requested cells; `via="worker"` is deprecated and means this.
+`atlas.find_cells` and `atlas.count_cells` still ask the index (`POST /s1/cidx/query`) and return metadata. In R,
+`singlet_fetch_cells()` takes the matching samples from the cell index counts (`GET /api/cells`), loads them whole and keeps the
+cells that pass the cell-level filter (cell type with descendants, sex, ancestry, UMI and gene ranges, called cells), then draws
+`max_cells` of them with `seed`; `singlet_gather()` loads whole samples too. `singlet_cells_slice()` now lists samples, not cells.
+
 **Spatial author files.** `singlet.load("GSE…")` on a Visium study returns the `spatial` modality by default (for samples
 that carry `spatial_positions.tsv`; other samples are unaffected) in the layout Squidpy and `sc.pl.spatial` read.
 `obsm["spatial"]` holds full-resolution pixel coordinates `(x, y)` from the authors' Space Ranger positions file when GEO has

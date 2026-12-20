@@ -24,6 +24,7 @@ threads, so the kept-alive connections are bounded too.
 from __future__ import annotations
 
 import http.client
+import json
 import os
 import random
 import re
@@ -103,6 +104,56 @@ class Response:
 
 
 _STATS_LOCK = threading.Lock()
+
+
+DATA_HOST = "data.singlet.bio"
+
+
+def manifest_auth_headers(scheme: str, host: str, kind: str) -> dict:
+    """``{Authorization: Bearer <key>}`` for a study-manifest GET (``kind="manifest"``) to https://data.singlet.bio when an API key is
+    configured (``singlet.set_api_key``, ``$SINGLET_API_KEY`` or ``~/.singlet/api_key``), else ``{}``. Never sent to another host,
+    over plain http, or on sample-object requests."""
+    if kind != "manifest" or scheme != "https" or (host or "").lower() != DATA_HOST:
+        return {}
+    from singlet.find import _api_key
+
+    key = _api_key()
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+
+class StudyLimitError(RuntimeError):
+    """data.singlet.bio answered HTTP 429 ``study_limit``: the daily limit of opened studies is used up."""
+
+
+class InvalidKeyError(RuntimeError):
+    """data.singlet.bio answered HTTP 401 ``bad_key``: the configured API key is not valid."""
+
+
+def _json_error(body: bytes) -> dict:
+    try:
+        d = json.loads(bytes(body).decode("utf-8", "replace"))
+    except ValueError:
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def _raise_for_limit(status: int, body: bytes, hdr: Mapping[str, str], url: str) -> None:
+    """Raise the clear error for a ``study_limit`` 429 or a ``bad_key`` 401 (a manifest request); other statuses fall through."""
+    d = _json_error(body)
+    msg = str(d.get("message") or "")
+    if status == 429 and d.get("error") == "study_limit":
+        retry = hdr.get("retry-after")
+        extra = f" (retry after {retry} s)" if retry else ""
+        raise StudyLimitError(
+            (msg or "daily study limit reached")
+            + extra
+            + ". An API key from https://singlet.bio/account raises the limit; set $SINGLET_API_KEY."
+        )
+    if status == 401 and d.get("error") == "bad_key":
+        raise InvalidKeyError(
+            f"the API key is invalid: {msg or 'rejected by ' + url}. Check $SINGLET_API_KEY, ~/.singlet/api_key or "
+            "singlet.set_api_key(); create a key at https://singlet.bio/account."
+        )
 
 
 @dataclass
@@ -389,6 +440,8 @@ class HttpTransport(Transport):
         stale_ok = True  # one free retry when a kept-alive connection was closed by the server
         slots = _slots()
         while attempt <= self.retries:
+            headers.pop("Authorization", None)
+            headers.update(manifest_auth_headers(scheme, netloc, kind))  # the API key: manifests on data.singlet.bio only
             conn = self._conn(netloc, scheme)
             reused = conn.sock is not None
             try:
@@ -416,6 +469,8 @@ class HttpTransport(Transport):
                         redirects += 1
                         continue
                     hdr = {k.lower(): v for k, v in resp.getheaders()}
+                    if kind == "manifest" and status in (401, 429):
+                        _raise_for_limit(status, resp.read(), hdr, self.url(key))
                     if status in _RETRY_STATUS:
                         resp.read()
                         last = TransportError(f"HTTP {status} for {key}")
