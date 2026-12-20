@@ -32,9 +32,9 @@ import re
 import struct
 import threading
 import time
-import warnings
 import urllib.error
 import urllib.request
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path

@@ -10,7 +10,6 @@ import urllib.parse
 from unittest.mock import patch
 
 import pytest
-
 from singlet import atlas
 from singlet.atlas import _search
 
