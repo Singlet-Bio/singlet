@@ -775,7 +775,9 @@ def test_gather_whole_samples_matches_direct(built, monkeypatch):
     root, _s, _res, idx = built
     df = idx.find({"cell_type": "CL:0000084"}, limit=None)
     direct = atlas.gather(df, base=str(root), via="direct", index=idx)
-    monkeypatch.setattr(atlas, "_use_worker", lambda via, base: True)  # act as the remote case on the local fixture
+    monkeypatch.setattr(
+        atlas, "_use_worker", lambda via, base: True
+    )  # act as the remote case on the local fixture
     whole = atlas.gather(df, base=str(root), index=idx)
     assert whole.uns["singlet_gather"]["via"] == "whole_samples"
     assert whole.n_obs == len(df)
@@ -800,7 +802,9 @@ def test_a_410_names_the_downloads_page(monkeypatch):
     import urllib.error
 
     def boom(req, timeout=None):
-        raise urllib.error.HTTPError(req.full_url, 410, "Gone", {}, io.BytesIO(b'{"error":"retired"}'))
+        raise urllib.error.HTTPError(
+            req.full_url, 410, "Gone", {}, io.BytesIO(b'{"error":"retired"}')
+        )
 
     monkeypatch.setattr("urllib.request.urlopen", boom)
     with pytest.raises(atlas.IndexError_, match="singlet.bio/docs#downloads"):

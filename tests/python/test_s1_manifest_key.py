@@ -97,7 +97,9 @@ def test_header_only_with_a_key_and_only_for_manifests_on_the_data_host(monkeypa
 def test_key_from_environment(monkeypatch):
     sent = _fake(monkeypatch, _ok)
     monkeypatch.setenv("SINGLET_API_KEY", "sk_env")
-    T.HttpTransport("https://data.singlet.bio", retries=0).get("s1/m/GSE1.json", None, kind="manifest")
+    T.HttpTransport("https://data.singlet.bio", retries=0).get(
+        "s1/m/GSE1.json", None, kind="manifest"
+    )
     assert sent[-1][2]["Authorization"] == "Bearer sk_env"
 
 
@@ -111,8 +113,13 @@ def test_helper_refuses_plain_http_and_lookalike_hosts():
 
 def test_study_limit_message_is_surfaced_without_retrying(monkeypatch):
     body = json.dumps(
-        {"error": "study_limit", "message": "You have opened 100 studies today.", "signed_in": False,
-         "studies_today": 100, "resets_at": "2026-12-20T00:00:00Z"}
+        {
+            "error": "study_limit",
+            "message": "You have opened 100 studies today.",
+            "signed_in": False,
+            "studies_today": 100,
+            "resets_at": "2026-12-20T00:00:00Z",
+        }
     ).encode()
     sent = _fake(monkeypatch, lambda n: _Resp(429, body, {"Retry-After": "3600"}))
     monkeypatch.setattr("time.sleep", lambda *_: None)

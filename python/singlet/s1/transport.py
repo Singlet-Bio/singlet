@@ -441,7 +441,9 @@ class HttpTransport(Transport):
         slots = _slots()
         while attempt <= self.retries:
             headers.pop("Authorization", None)
-            headers.update(manifest_auth_headers(scheme, netloc, kind))  # the API key: manifests on data.singlet.bio only
+            headers.update(
+                manifest_auth_headers(scheme, netloc, kind)
+            )  # the API key: manifests on data.singlet.bio only
             conn = self._conn(netloc, scheme)
             reused = conn.sock is not None
             try:

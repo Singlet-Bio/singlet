@@ -3690,7 +3690,9 @@ def _gather_whole_samples(
     entries = {s: idx.sample(s) for s in want}
     builds = {e["organism"] for e in entries.values()}
     if len(builds) > 1:
-        raise IndexError_(f"cells from several organisms ({sorted(builds)}): gather one organism at a time")
+        raise IndexError_(
+            f"cells from several organisms ({sorted(builds)}): gather one organism at a time"
+        )
     order = sorted(want, key=lambda s: (gse_num(entries[s]["gse"]), s))
     studies: Dict[str, Any] = {}
     parts: List["anndata.AnnData"] = []
@@ -3702,9 +3704,13 @@ def _gather_whole_samples(
         if st is None:
             st = studies[gse] = C.open_study(gse, base=base)
         a = st.cells(
-            lambda df, cols=cols: np.isin(np.arange(len(df)), cols),  # rows of the cells table = matrix columns
+            lambda df, cols=cols: np.isin(
+                np.arange(len(df)), cols
+            ),  # rows of the cells table = matrix columns
             samples=[gsm],
-            modalities=list(mods) if explicit else None,  # the default degrades per sample, as singlet.load does
+            modalities=list(mods)
+            if explicit
+            else None,  # the default degrades per sample, as singlet.load does
             layers=True,
             genes=genes,
             threads=threads,
@@ -3712,7 +3718,9 @@ def _gather_whole_samples(
         )
         if a.n_obs != len(cols):
             warnings.warn(
-                f"{gsm}: {len(cols) - a.n_obs} of {len(cols)} requested cells were not found in the sample", UserWarning, stacklevel=3
+                f"{gsm}: {len(cols) - a.n_obs} of {len(cols)} requested cells were not found in the sample",
+                UserWarning,
+                stacklevel=3,
             )
         if a.n_obs == 0:
             continue
@@ -3725,10 +3733,16 @@ def _gather_whole_samples(
         a.obs_names = pd.Index([f"{gsm}_{c}" for c in col], dtype=object)
         parts.append(a)
         if verbose:
-            print(f"  [singlet.atlas] {gsm}: {a.n_obs:,} of {int(e.get('n_called') or 0):,} called cells kept")
+            print(
+                f"  [singlet.atlas] {gsm}: {a.n_obs:,} of {int(e.get('n_called') or 0):,} called cells kept"
+            )
     if not parts:
         raise IndexError_("none of the requested cells could be read")
-    adata = parts[0] if len(parts) == 1 else ad.concat(parts, join="outer", fill_value=0, merge="first", uns_merge=None)
+    adata = (
+        parts[0]
+        if len(parts) == 1
+        else ad.concat(parts, join="outer", fill_value=0, merge="first", uns_merge=None)
+    )
     adata.uns["singlet_gather"] = {
         "index_version": idx.version,
         "modalities": list(mods),
@@ -3740,7 +3754,9 @@ def _gather_whole_samples(
     for p in parts:
         for k, v in (p.uns.get("obsm_features") or {}).items():
             if k in feats and list(feats[k]) != list(v):
-                raise IndexError_(f"{k}: samples differ in their feature list; gather them separately")
+                raise IndexError_(
+                    f"{k}: samples differ in their feature list; gather them separately"
+                )
             feats[k] = v
     if feats:
         adata.uns["obsm_features"] = feats
@@ -3800,7 +3816,14 @@ def gather(
         raise IndexError_(f"{n_total:,} cells requested, more than max_cells={max_cells:,}")
     if _use_worker(via, base):
         return _gather_whole_samples(
-            idx, want, mods, genes, explicit=modalities is not None, base=base, threads=threads, verbose=verbose
+            idx,
+            want,
+            mods,
+            genes,
+            explicit=modalities is not None,
+            base=base,
+            threads=threads,
+            verbose=verbose,
         )
     sos = sorted(want)
     entries = [idx.sample(s) for s in sos]
