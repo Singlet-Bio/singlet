@@ -68,7 +68,7 @@ jobs:
           R CMD INSTALL --clean --no-test-load .
           Rscript -e 'roxygen2::roxygenise(load_code = "installed")'
 
-      - uses: r-lib/actions/check-r-package@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
+      - uses: r-lib/actions/check-r-package@1e03434f9fdf4224c0fdecbfa86c12cc9505979a # v2
         with:
           working-directory: r
           upload-snapshots: true
