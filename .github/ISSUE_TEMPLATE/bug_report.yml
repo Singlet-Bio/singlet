@@ -1,0 +1,25 @@
+name: Bug report
+description: Something in the Python package, the R package, or the pipeline does not work
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: Include the full error message.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it
+      description: A short example, with the GEO accession if there is one.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "Python: singlet.__version__. R: packageVersion(\"singlet\"). Add your operating system."
+    validations:
+      required: true

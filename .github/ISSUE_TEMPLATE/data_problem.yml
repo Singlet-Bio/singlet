@@ -1,0 +1,17 @@
+name: Data problem
+description: Counts, labels, or metadata of a study look wrong
+body:
+  - type: input
+    id: accession
+    attributes:
+      label: GEO accession
+      placeholder: GSE138867 or GSM4120733
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What looks wrong
+      description: Say what you expected and why, for example from the paper.
+    validations:
+      required: true
