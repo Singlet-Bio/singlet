@@ -1,0 +1,73 @@
+% .s1 manuscript, IEEE/ACM Transactions on Computational Biology and Bioinformatics (IEEEtran, compsoc journal).
+% Every result is a macro \nm{key} defined in generated/numbers.tex, and every plotted value is read from generated/*.tsv;
+% both are written by `python -m s1bench report` (bench/). A key the pipeline has not produced prints as a red [??key].
+% The supplement (supplement.tex) and the format specification (spec.tex) are separate documents; references between
+% main and supplement resolve through xr, so build both twice:  latexmk -pdf supplement.tex main.tex  (run it twice).
+\documentclass[10pt,journal,compsoc]{IEEEtran}
+\input{preamble}
+\usepackage[nocompress]{cite}
+\usepackage{xr-hyper}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+\newcommand{\para}[1]{\par\smallskip\noindent\textbf{#1.}\ }   % run-in paragraph heading
+\externaldocument[S-]{supplement}   % supplement labels as S-<label>, so its citation keys do not clash with ours
+
+\begin{document}
+\title{Fewer Bits, Faster Cells: An AI-Ready Single-Cell Count Format Near the Limits of Size and Speed}
+\author{Zachary~J.~DeBruine%
+\IEEEcompsocitemizethanks{\IEEEcompsocthanksitem Z.\,J.~DeBruine is with the Department of Information Sciences and
+Technology, College of Computing, Grand Valley State University, Allendale, MI, USA.\protect\\
+E-mail: debruinz@gvsu.edu}}
+
+\markboth{IEEE/ACM Transactions on Computational Biology and Bioinformatics}%
+{DeBruine: Fewer Bits, Faster Cells}
+
+\IEEEtitleabstractindextext{%
+\begin{abstract}
+\input{sections/abstract}
+\end{abstract}
+
+\begin{IEEEkeywords}
+Data compression, entropy coding, sparse matrices, single-cell RNA sequencing, file formats, cloud storage, machine
+learning data loading.
+\end{IEEEkeywords}}
+
+\maketitle
+\IEEEdisplaynontitleabstractindextext
+\IEEEpeerreviewmaketitle
+
+\input{sections/intro}
+\input{sections/related}
+\input{sections/format}
+\input{sections/results}
+\input{sections/discussion}
+\input{sections/methods}
+
+\section*{Data and code availability}
+All datasets are public; accessions, file names, licenses and SHA-256 checksums are in \texttt{datasets.yaml} and
+Supplementary Table~\ref{S-tab:datasets}. The \sone{} codec, its Python, R and C++ interfaces (\texttt{singlet}
+\nm{rel-singlet_py} for Python and \nm{rel-singlet_r} for R, \url{https://github.com/Singlet-Bio/singlet}), and the
+benchmark pipeline that produces every figure, table and number in this paper
+(\texttt{papers/manuscripts/s1-format/bench}) are open source under the MIT license, with the per-stage results behind the
+figures in \texttt{papers/manuscripts/s1-format/results}.
+
+\section*{Acknowledgments}
+Computations ran on the Clipper cluster at Grand Valley State University; the author thanks the GVSU HPC team for their
+support. This work used Anvil at Purdue University through allocation BIO260157 from the Advanced Cyberinfrastructure
+Coordination Ecosystem: Services \& Support (ACCESS) program, which is supported by U.S. National Science Foundation
+grants \#2138259, \#2138286, \#2138307, \#2137603 and \#2138296. \emph{Use of AI:} the \sone{} codec and the benchmark pipeline were
+developed with Claude 5.5-generation models (Anthropic). Every codec change was kept only if measured on real matrices
+and reproduced its input exactly, and every result is produced by the open pipeline.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\begin{IEEEbiographynophoto}{Zachary J. DeBruine}
+received the Ph.D. degree from the Van Andel Institute Graduate School, Grand Rapids, MI, USA, in 2021, followed by
+postdoctoral training at the Van Andel Institute. Since 2022 DeBruine has been an Assistant Professor in the College of
+Computing at Grand Valley State University, Allendale, MI, USA, and an Adjunct Assistant Professor in the Department of
+Epigenetics at the Van Andel Institute. DeBruine's research develops scalable methods and open data for single-cell
+genomics, including fast non-negative matrix factorization (the RcppML package), compact sparse-matrix formats, and
+singlet.bio, an open atlas of public single-cell RNA-seq data reprocessed from raw reads.
+\end{IEEEbiographynophoto}
+
+\end{document}
