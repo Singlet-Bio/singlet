@@ -22,6 +22,21 @@ from singlet.s1 import util
 from singlet.s1.packs import default_store
 
 BUILD = "GRCh38-2024-A"
+RIBOSOMAL = [
+    ("ENSG9000000000%d" % (i + 1), n)
+    for i, n in enumerate(
+        (
+            "RNA45S-5ETS",
+            "RNA18S",
+            "RNA45S-ITS1",
+            "RNA5-8S",
+            "RNA45S-ITS2",
+            "RNA28S",
+            "RNA45S-3ETS",
+            "RNA5S",
+        )
+    )
+]
 GSE = "GSE900001"
 
 
@@ -68,6 +83,11 @@ class Synth:
                 if k
                 else np.zeros(0, np.uint32)
             )
+            if k and m == len(self.exon_names) and self.exon_pack.build.endswith("-rDNA"):
+                ids = np.union1d(ids, np.arange(m - 8, m)).astype(
+                    np.uint32
+                )  # ribosomal genes are seen in every cell
+                k = len(ids)
             cols_idx.append(ids)
             cols_val.append(rng.integers(1, 20, k).astype(np.uint32))
             indptr[j + 1] = indptr[j] + k
@@ -109,6 +129,33 @@ class Synth:
         return out
 
     # ---- build
+    def ribosomal_packs(self):
+        """(exon pack, intron pack, exon rows, intron rows) of the ``-rDNA`` reference: the usual rows, then eight one-exon genes."""
+        from singlet.s1 import packs as P
+
+        genes = self.exon_pack.gene_table() + RIBOSOMAL
+        rows = [
+            "%s_%s_%s:%d-%d"
+            % (g, n, "rDNA5S" if n == "RNA5S" else "rDNA45S", 1 + 2000 * i, 1000 + 2000 * i)
+            for i, (g, n) in enumerate(RIBOSOMAL)
+        ]
+        vocab = {
+            "reference_build": BUILD + "-rDNA",
+            "schema_version": "1.0",
+            "genes": [{"gene_id": g, "gene_name": n} for g, n in genes],
+        }
+        data = P.build_exon_pack(P.build_struct(self.exon_names + rows, self.intron_names, vocab))
+        store = default_store()
+        ex, it = P.VocabPack(data, store), P.VocabPack(P.build_intron_pack(data), store)
+        for pk in (ex, it):
+            path = os.path.join(self.root, "packs", pk.id.hex() + ".pack")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as fh:
+                fh.write(pk.bytes)
+            store._files[pk.id.hex()] = path
+        ex, it = store.get(ex.id.hex()), store.get(it.id.hex())
+        return ex, it, ex.names(), it.names()
+
     @staticmethod
     def junction_names(lo: int, hi: int) -> List[str]:
         """Junctions ``chr1:<start>-<end>`` in groups of three per start (alternative acceptors) and per end (alternative
@@ -128,6 +175,7 @@ class Synth:
         junction_table: bool = False,
         labels: bool = False,
         ambient: bool = False,
+        ribosomal: str = "",
     ) -> "Synth":
         """``extras`` adds feature-level members: ``sj_counts.1pz`` (inline junction names; GSM9000001 and GSM9000003 have
         overlapping, different junction sets) and ``vdj_gene_usage.1pz`` (GSM9000001 only). ``junction_table`` stores the junction rows
@@ -135,7 +183,10 @@ class Synth:
         ``labels`` adds the per-cell columns to GSM9000001's cells table (:meth:`label_columns`: cell type path and
         per-level confidences, sex, ancestry, ``called_ed``, ``qc_doublet_score``, categorical ``don_donor_id`` / ``cyc_phase``
         with their labels in recipe members of the manifest); GSM9000003 stays without them. ``ambient`` adds
-        ``ambient_corrected_counts.1pz`` (exon-pack gene rows) to GSM9000001."""
+        ``ambient_corrected_counts.1pz`` (exon-pack gene rows) to GSM9000001. ``ribosomal`` names one sample to store on the
+        ``-rDNA`` gene list (the same genes plus eight); the manifest goes on naming the list of the others."""
+        base = (self.exon_pack, self.intron_pack, self.exon_names, self.intron_names)
+        rdna = self.ribosomal_packs() if ribosomal else None
         self.jx = None
         if extras and junction_table:
             from singlet.s1 import junctions as J
@@ -154,6 +205,10 @@ class Synth:
         samples = []
         for gsm, n, ncalled, has_exon, has_intron, seed in specs:
             rng = np.random.default_rng(seed)
+            self.exon_pack, self.intron_pack, self.exon_names, self.intron_names = (
+                rdna if rdna and gsm == ribosomal else base
+            )
+            gene_ids = [g for g, _ in self.exon_pack.gene_table()]
             bcs = self._barcodes("A", n)
             # cells sorted by library size, like the pipeline's column order; the called cells are among the largest, not a prefix
             dens = np.sort(rng.integers(5, 400, n))[::-1]
@@ -331,6 +386,12 @@ class Synth:
                             "n_chunks": h["n_chunks"],
                         }
                     )
+                    if h["row_names_kind"] == "pack":
+                        own = self.intron_pack if info.name.startswith("intron") else self.exon_pack
+                        d["names"] = {
+                            "cols": "cells",
+                            "rows": {"member": own.member, "pack": own.id.hex()},
+                        }
                 members[info.name] = d
             if lab is not None:
                 members.update(self.label_recipe_members())
@@ -351,6 +412,8 @@ class Synth:
                 "labels": None if lab is None else {k: v for k, (_dt, v) in lab.items()},
                 **extra_truth,
             }
+        self.exon_pack, self.intron_pack, self.exon_names, self.intron_names = base
+        self.more_packs = list(rdna[:2]) if rdna else []
         meta = {
             "schema_version": "1.0",
             "gse_id": GSE,
@@ -364,7 +427,7 @@ class Synth:
                     "sample_source": "src",
                     "sample_characteristics": "x",
                     "qc_flag": "ok",
-                    "reference_build": BUILD,
+                    "reference_build": BUILD + ("-rDNA" if s["gsm"] == ribosomal else ""),
                     "n_cells": s["n_called"],
                 }
                 for s in samples
@@ -511,7 +574,7 @@ class Synth:
         ref = os.path.join(self.root, "s1", "ref")
         os.makedirs(ref, exist_ok=True)
         entries = []
-        for pk in (self.exon_pack, self.intron_pack):
+        for pk in (self.exon_pack, self.intron_pack, *self.more_packs):
             data = pk.bytes
             with open(os.path.join(ref, pk.id.hex() + ".pack"), "wb") as fh:
                 fh.write(data)
@@ -546,10 +609,18 @@ if __name__ == "__main__":
     with_ambient = (
         "--ambient" in sys.argv[2:]
     )  # ambient_corrected_counts.1pz on GSM9000001, and truth_<GSM>_ambient.mtx
+    ribosomal = (
+        "GSM9000001" if "--ribosomal" in sys.argv[2:] else ""
+    )  # GSM9000001 on the reference with ribosomal genes; genes.txt then lists its genes
     os.makedirs(out, exist_ok=True)
-    s = Synth(out).build(extras=extras, labels=with_labels, ambient=with_ambient)
+    s = Synth(out).build(
+        extras=extras, labels=with_labels, ambient=with_ambient, ribosomal=ribosomal
+    )
     with open(os.path.join(out, "genes.txt"), "w") as fh:
-        fh.write("\n".join("%s\t%s" % (g, n) for g, n in s.exon_pack.gene_table()) + "\n")
+        fh.write(
+            "\n".join("%s\t%s" % (g, n) for g, n in (s.more_packs or [s.exon_pack])[0].gene_table())
+            + "\n"
+        )
     for gsm, t in s.truth.items():
         called = np.flatnonzero(t["called"])
         if not len(called):

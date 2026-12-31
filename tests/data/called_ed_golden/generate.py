@@ -63,7 +63,9 @@ def write_case(out, name, X, called, description, source, protocol="10xv3", gene
     G, n = X.shape
     with open(os.path.join(d, "counts.mtx"), "w", newline="\n") as fh:
         fh.write("%%MatrixMarket matrix coordinate integer general\n")
-        fh.write(f"% {name}: genes x barcodes, gene-level counts (exon + intron); entries sorted by column, then row\n")
+        fh.write(
+            f"% {name}: genes x barcodes, gene-level counts (exon + intron); entries sorted by column, then row\n"
+        )
         fh.write(f"{G} {n} {X.nnz}\n")
         col = np.repeat(np.arange(n), np.diff(X.indptr))
         fh.write("".join(f"{r + 1} {c + 1} {v}\n" for r, c, v in zip(X.indices, col, X.data)))
@@ -75,8 +77,20 @@ def write_case(out, name, X, called, description, source, protocol="10xv3", gene
         for j in tested:
             fh.write(f"{j}\t{tot[j]}\t{_g(pv[j])}\t{_g(q[j])}\t{int(cv2[j])}\n")
     lower = params.get("lower")
-    keys = ("method", "version", "lower", "retain_total", "alpha", "n_ambient", "ambient_umi", "n_tested", "n_tail",
-            "n_called_ed", "n_added", "error")
+    keys = (
+        "method",
+        "version",
+        "lower",
+        "retain_total",
+        "alpha",
+        "n_ambient",
+        "ambient_umi",
+        "n_tested",
+        "n_tail",
+        "n_called_ed",
+        "n_added",
+        "error",
+    )
     case = {
         "format": FORMAT,
         "name": name,
@@ -105,9 +119,12 @@ def write_case(out, name, X, called, description, source, protocol="10xv3", gene
         json.dump(case, fh, indent=1, allow_nan=False)
         fh.write("\n")
     e = case["expected"]
-    print(f"{name}: {G} genes x {n} barcodes, nnz {X.nnz}, called {int(called.sum())}, lower {e.get('lower')}, "
-          f"knee {e.get('retain_total')} (unbounded {case['knee_unbounded']}), tested {e.get('n_tested')}, "
-          f"tail {e.get('n_tail')}, called_ed {e.get('n_called_ed')}", flush=True)
+    print(
+        f"{name}: {G} genes x {n} barcodes, nnz {X.nnz}, called {int(called.sum())}, lower {e.get('lower')}, "
+        f"knee {e.get('retain_total')} (unbounded {case['knee_unbounded']}), tested {e.get('n_tested')}, "
+        f"tail {e.get('n_tail')}, called_ed {e.get('n_called_ed')}",
+        flush=True,
+    )
     return case
 
 
@@ -150,7 +167,9 @@ def synth_knee_below_plateau(rng, G=80):
     # strong overdispersion (alpha 30): with 1-3 UMIs per ambient droplet a weaker one leaves the alpha MLE nearly flat
     parts += [_draw_ambient(rng, t, amb, 30.0) for t in (t_amb, t_deb, t_sh)]
     called += [False] * (len(t_amb) + len(t_deb) + len(t_sh))
-    parts.append(np.hstack([_draw(rng, t_cell[i::3], 0.9 * types[i] + 0.1 * amb) for i in range(3)]))
+    parts.append(
+        np.hstack([_draw(rng, t_cell[i::3], 0.9 * types[i] + 0.1 * amb) for i in range(3)])
+    )
     called += [True] * len(t_cell)
     parts.append(np.hstack([_draw(rng, t_low[i::3], 0.8 * types[i] + 0.2 * amb) for i in range(3)]))
     called += [False] * len(t_low)
@@ -169,7 +188,9 @@ def synth_tail(rng, G=40):
     t_low = rng.integers(150, 401, 30)
     parts += [_draw_ambient(rng, t_amb, amb), _draw_ambient(rng, t_tst, amb)]
     called += [False] * (len(t_amb) + len(t_tst))
-    parts.append(np.hstack([_draw(rng, t_cell[i::3], 0.9 * types[i] + 0.1 * amb) for i in range(3)]))
+    parts.append(
+        np.hstack([_draw(rng, t_cell[i::3], 0.9 * types[i] + 0.1 * amb) for i in range(3)])
+    )
     called += [True] * len(t_cell)
     parts.append(np.hstack([_draw(rng, t_low[i::3], 0.7 * types[i] + 0.3 * amb) for i in range(3)]))
     called += [False] * len(t_low)
@@ -187,7 +208,9 @@ def synth_mixed(rng, G=100):
     t_low = rng.integers(150, 601, 60)
     parts += [_draw_ambient(rng, t_amb, amb), _draw_ambient(rng, t_mid, amb)]
     called += [False] * (len(t_amb) + len(t_mid))
-    parts.append(np.hstack([_draw(rng, t_cell[i::3], 0.9 * types[i] + 0.1 * amb) for i in range(3)]))
+    parts.append(
+        np.hstack([_draw(rng, t_cell[i::3], 0.9 * types[i] + 0.1 * amb) for i in range(3)])
+    )
     called += [True] * len(t_cell)
     parts.append(np.hstack([_draw(rng, t_low[i::3], 0.8 * types[i] + 0.2 * amb) for i in range(3)]))
     called += [False] * len(t_low)
@@ -202,8 +225,14 @@ def synthetic(out):
     ):
         rng = np.random.default_rng(seed)
         X, called = fn(rng)
-        write_case(out, name, X, called, " ".join(fn.__doc__.split()),
-                   f"tests/data/called_ed_golden/generate.py {fn.__name__}, numpy default_rng({seed})")
+        write_case(
+            out,
+            name,
+            X,
+            called,
+            " ".join(fn.__doc__.split()),
+            f"tests/data/called_ed_golden/generate.py {fn.__name__}, numpy default_rng({seed})",
+        )
 
 
 # ----------------------------------------------------------------------------------------------------------- real
@@ -228,16 +257,27 @@ def real(name, run_dir, out, rate, n_genes, seed):
     rest = np.setdiff1d(np.arange(X.shape[0]), top)
     U = sp.vstack([Xk[top], sp.csr_matrix(np.asarray(Xk[rest].sum(axis=0)))]).tocsc()
     tk = np.asarray(Xk.sum(axis=0)).ravel()
-    C = sp.csc_matrix((tk[ck], (np.full(int(ck.sum()), len(top)), np.nonzero(ck)[0])), shape=U.shape)
+    C = sp.csc_matrix(
+        (tk[ck], (np.full(int(ck.sum()), len(top)), np.nonzero(ck)[0])), shape=U.shape
+    )
     U = U.tolil()
     U[:, np.nonzero(ck)[0]] = 0
     U = (U.tocsc() + C).tocsc()
     assert (np.asarray(U.sum(axis=0)).ravel() == tk).all()
     genes = [str(g) for g in R["genes"][top]] + ["OTHER"]
-    desc = (f"{name}: {rate:g} of the {len(nz)} nonzero barcodes of the stored exon + intron counts (seed {seed}), the "
-            f"{n_genes} genes with most counts in the kept uncalled barcodes + OTHER; called barcodes as their total in OTHER")
-    write_case(out, name, U, ck, desc, os.path.basename(os.path.normpath(run_dir)) + " (the cluster, " + run_dir + ")",
-               genes=genes)
+    desc = (
+        f"{name}: {rate:g} of the {len(nz)} nonzero barcodes of the stored exon + intron counts (seed {seed}), the "
+        f"{n_genes} genes with most counts in the kept uncalled barcodes + OTHER; called barcodes as their total in OTHER"
+    )
+    write_case(
+        out,
+        name,
+        U,
+        ck,
+        desc,
+        os.path.basename(os.path.normpath(run_dir)) + " (the cluster, " + run_dir + ")",
+        genes=genes,
+    )
 
 
 def main():

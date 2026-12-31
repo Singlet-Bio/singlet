@@ -28,6 +28,7 @@ Find data (natural language, live):
 
 Load data:
     singlet.load("GSE138867")              Load a study → AnnData (free download)
+    singlet.nonhost("GSE138867")           What its non-host reads were, per sample
     singlet.load("GSM4120733")             Load one sample (parent study, filtered)
     singlet.load("path/to/data.singlet")   Load a local .singlet file → AnnData
     singlet.load(["GSE138867", "GSE146974"]) Load + concatenate several → one AnnData
@@ -72,7 +73,7 @@ Cells across every study (the atlas cell index; ``from singlet import atlas``):
     atlas.contrast({"disease": "COVID-19"})                   Two groups, within or between studies
 """
 
-__version__ = "1.4.15"
+__version__ = "1.4.16"
 
 from singlet._aggregate import aggregate
 from singlet._ambient_rna_score import ambient_rna_score
@@ -171,6 +172,7 @@ from singlet._morans_i import morans_i
 from singlet._multiome_factor_analysis import multiome_factor_analysis
 from singlet._neighbors import neighbors
 from singlet._nmf import nmf
+from singlet._nonhost import SingletNonHostError, nonhost
 from singlet._normalize import normalize
 from singlet._optimal_transport import optimal_transport
 from singlet._paga import paga
@@ -241,12 +243,15 @@ from singlet.pipeline import PipelineError, Run
 from singlet.pipeline import run as run_pipeline
 from singlet.s1.client import cells as cells  # per-sample objects, cell slicing
 from singlet.s1.client import open_study as open_study
+from singlet.s1.ribosomal import gene_values
 from singlet.s1.write import read_s1, write_s1
 
 __all__ = [
     # Browse
     "catalog",
     "info",
+    "nonhost",
+    "SingletNonHostError",
     "species",
     "tissues",
     "protocols",
@@ -313,6 +318,7 @@ __all__ = [
     "subsample",
     "downsample_counts",
     "concatenate",
+    "gene_values",
     "aggregate",
     "pseudobulk",
     # Preprocessing

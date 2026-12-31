@@ -1,5 +1,17 @@
 # singlet (R): NEWS
 
+## singlet 1.4.16
+
+`load(modalities = c("counts", "protein", "hashtags", "guides", "receptors"))` reads the libraries beside gene expression.
+`singlet_companion_files()` and `singlet_companion_table()` list and read their files. Samples without gene expression load by
+accession.
+
+`hashtag_call` is `singlet`, `doublet`, or `unassigned`. A `doublet` has two sample tags and evidence of two cells; a cell with two tags
+and no such evidence is `unassigned`. `two_hashtags` names both tags of either.
+
+New samples are counted on references that add eight ribosomal RNA genes. A table with samples of both kinds keeps these rows, and
+`colData` column `ribosomal_measured` marks the cells that were counted with them. `singlet_gene_values()` returns the others as `NA`.
+
 ## singlet 1.4.15
 
 `load(x, as = "seurat")` works with the development version of S4Vectors and keeps the column names of the cell table.

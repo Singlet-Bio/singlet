@@ -2,6 +2,44 @@
 
 Release notes for the Python package, the R package, and the processing pipeline. The three share one version number.
 
+## [1.4.16] (2026-12-31)
+
+**Libraries beside gene expression.** `singlet.load(gse, modalities=["counts", "protein", "hashtags", "guides", "receptors"])`
+reads the surface protein, sample tag, CRISPR guide, and T or B cell receptor libraries of each sample. Protein and tag counts go
+to `obsm` (R: `altExp`). The tag, clonotype, and receptor of each cell go to `obs`, with the chains in `obsm["receptors"]`
+(R: `colData`). Only the requested files are downloaded, and a file counted on an earlier version of the cells is refused.
+In R, receptors need the `nanoparquet` package.
+
+**Calls from sample tags.** `hashtag_call` is `singlet`, `doublet`, or `unassigned`. A `doublet` has two sample tags and evidence of two cells; a cell with two tags
+and no such evidence is `unassigned`. `two_hashtags` names both tags of either.
+
+**Samples without gene expression.** A study can list samples that have only other libraries. They load by accession, as cells
+without genes, and stay out of a study's default load.
+
+**Ribosomal RNA genes.** New samples are counted on references that add eight ribosomal RNA genes (`GRCh38-2024-A-rDNA`,
+`GRCm39-2024-A-rDNA`). A table with samples of both kinds keeps these rows, and `ribosomal_measured` in `obs` (R: `colData`) marks
+the cells that were counted with them. `singlet.gene_values()` (R: `singlet_gene_values()`) returns the other cells as missing.
+
+**Files and tables.** `Study.modalities()` and R's `singlet_study_modalities()` list these types. `Study.companion_files()`,
+`.companion_table()`, and `.companion_path()` (R: `singlet_companion_files()`, `singlet_companion_table()`) return the stored files.
+`singlet.download` keeps them in an offline copy. The layout is in `docs/format-s1.md`, section 13.
+**What a sample's non-host reads were.** Reads that do not align to the host are reported by cause rather than by the
+reference record that matched, since the record's species is often not what the sample contains: a lentiviral vector, a
+vaccine antigen, mycoplasma in the culture, ribosomal RNA from a kit enzyme, the sequencing control.
+
+```python
+singlet.nonhost("GSE138867")                      # one row per sample and cause
+singlet.nonhost("GSE138867", cause="construct")   # every vector, by group
+singlet.nonhost("GSE138867", kingdom="bacteria")  # by organism, which crosses cause
+```
+
+In R, `singlet_nonhost("GSE138867", cause = "construct")`. The calls come from the catalog rather than from rules
+carried in the package, so a change to them reaches both packages without a release. A sample is the unit: these are
+facts about samples, not per-cell counts, and read counts per record stay in the study facts at
+`https://data.singlet.bio/s1/f/<GSE>.json`.
+
+The pipeline counts exactly as in 1.4.15, and data loads the same way.
+
 ## [1.4.15] (2026-12-29)
 
 A maintenance release. The pipeline counts exactly as in 1.4.14, and data loads the same way.

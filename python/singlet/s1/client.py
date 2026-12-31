@@ -57,7 +57,9 @@ from typing import (
 import numpy as np
 
 from . import FORMATS, PREFIXES, SAMPLE_SUFFIXES
+from . import companions as K
 from . import labels as L
+from . import ribosomal as RB
 from . import sample_facts as SF
 from . import transport as T
 from .transport import NotFound, Transport, TransportError
@@ -160,6 +162,12 @@ MODALITIES: Dict[str, ModalitySpec] = {
             "singlet_summary). On by default for samples that have spatial_positions.tsv",
             optional=(SPATIAL_SUM,),
         ),
+        ModalitySpec(
+            "receptors",
+            (),
+            "obsm",
+            'obs receptor / receptor_paired / clonotype_id / clonotype_size, obsm["receptors"] = CDR3 and genes per chain',
+        ),
     )
 }
 DEFAULT_MODALITIES = ("counts", "spliced", "unspliced")
@@ -179,7 +187,14 @@ _MODALITY_ALIASES = {
     "protein": "adt",
     "cite": "adt",
     "hashtag": "hto",
+    "surface_protein": "adt",
+    "antibody": "adt",
+    "hashtags": "hto",
     "guides": "crispr",
+    "receptor": "receptors",
+    "tcr": "receptors",
+    "bcr": "receptors",
+    "clonotypes": "receptors",
 }
 GENE_MEMBERS = (
     EXON,
@@ -247,7 +262,8 @@ def _sample_modalities(sm: "SampleRef") -> List[str]:
     return [
         k
         for k, spec in MODALITIES.items()
-        if all(_member_has_data(sm, n) for n in (spec.members if k != "counts" else (EXON,)))
+        if spec.members
+        and all(_member_has_data(sm, n) for n in (spec.members if k != "counts" else (EXON,)))
     ]
 
 
@@ -255,13 +271,98 @@ def _check_modalities(study: "Study", gsms: Sequence[str], mods: Sequence[str]) 
     """Refuse a modality that no requested sample carries (no network: the manifest lists every member)."""
     have = set()
     for g in gsms:
-        have.update(_sample_modalities(study.samples[g]))
+        have.update(study.sample_modalities(g))
     missing = [m for m in mods if m not in have]
     if missing:
         raise ModalityUnavailable(
             f"{study.gse}: no requested sample has {missing}; "
             f"{'these samples have' if len(gsms) > 1 else gsms[0] + ' has'} {sorted(have, key=list(MODALITIES).index)}"
         )
+
+
+def _companion_mods(study: "Study", gsms: Sequence[str], mods: Sequence[str]) -> Tuple[str, ...]:
+    """The asked-for modalities that come from objects of their own: no requested sample has them inside its own object."""
+    own = {m for g in gsms if g in study.samples for m in _sample_modalities(study.samples[g])}
+    return tuple(m for m in mods if m in K.READABLE and m not in own)
+
+
+def _attach_companions(
+    study: "Study", adata, gsms: Sequence[str], mods: Sequence[str], io, conc: int
+):
+    """Read the companion objects of ``gsms`` and put ``mods`` on the cells of ``adata`` (docs/format-s1.md section 13)."""
+    if not mods:
+        return adata
+
+    def one(g: str) -> K.SampleCompanions:
+        sm = study.samples.get(g)
+        for r in study.companions.get(g, []):
+            if (
+                sm is not None
+                and r.expression_sha256
+                and sm.sha256
+                and r.expression_sha256 != sm.sha256
+            ):
+                raise S1Error(
+                    f"{g}: the {r.modality} counts of {r.library} belong to an earlier version of this sample's cells; "
+                    "try again later or load without them"
+                )
+        rows = None
+        if "receptors" in mods and any(r.kind == "vdj" for r in study.companions.get(g, [])):
+            rows = study.barcodes(g)
+        return K.read_sample(study, g, mods, rows, io)
+
+    if len(gsms) == 1 or conc == 1:
+        got = [one(g) for g in gsms]
+    else:
+        with ThreadPoolExecutor(min(conc, len(gsms)), thread_name_prefix="singlet-companion") as ex:
+            got = list(ex.map(one, gsms))
+    for m in mods:
+        lack = [g for g in gsms if m not in study.sample_modalities(g)]
+        if lack:
+            warnings.warn(
+                f"{m}: {lack} do not have it; their cells are empty there",
+                UserWarning,
+                stacklevel=4,
+            )
+    K.attach(adata, study, got, mods)
+    return adata
+
+
+def _lone_anndata(study: "Study", gsms: Sequence[str], modalities, io, conc: int):
+    """AnnData of samples without gene expression: their cells, and what was measured in them."""
+    have = [m for m in MODALITIES if any(m in study.sample_modalities(g) for g in gsms)]
+    mods = (
+        tuple(m for m in have if m in K.READABLE)
+        if modalities is None
+        else normalize_modalities(modalities)
+    )
+    if not mods or any(m not in K.READABLE or m not in have for m in mods):
+        ask = [m for m in mods if m not in K.READABLE or m not in have]
+        raise ModalityUnavailable(
+            f"{study.gse}: {', '.join(gsms[:5])} {'has' if len(gsms) == 1 else 'have'} no gene expression, only {have}"
+            + (f"; {ask} cannot be loaded from there" if ask else "")
+            + ". download_study() and Study.companion_path() give the files."
+        )
+    got = [K.read_sample(study, g, mods, None, io) for g in gsms]
+    adata = K.lone_anndata(got)
+    K.attach(adata, study, got, mods)
+    _attach_uns(adata, study, list(gsms), [])
+    adata.uns["singlet_s1"]["modalities"] = list(mods)
+    return adata
+
+
+def _split_lone(study: "Study", samples: Optional[Sequence[str]]) -> List[str]:
+    """The requested samples without gene expression, when the request is for those alone."""
+    lone = study.samples_without_expression
+    if not lone:
+        return []
+    if samples is None:
+        return [] if study.samples else list(lone)
+    asked = [str(s).strip().upper() for s in samples]
+    hit = [g for g in asked if g in lone]
+    if hit and len(hit) < len(asked):
+        raise S1Error(f"{hit[:5]} have no gene expression; load them in a call of their own")
+    return hit
 
 
 def _members_for(mods: Sequence[str]) -> Tuple[str, ...]:
@@ -451,6 +552,21 @@ class _PackResolver:
                 )
                 self._gene[key] = v
             return v
+
+    def ribosomal(self, pack_hex: str) -> Tuple[np.ndarray, np.ndarray]:
+        """The ribosomal genes of a gene list: (gene_ids, gene_names), empty for the references without them."""
+        ids, names = self.gene_table(pack_hex)
+        key = ("rb", pack_hex)
+        with self.lock:
+            v = self._gene.get(key)
+            if v is None:
+                k = RB.rows(ids)
+                v = self._gene[key] = (ids[k], names[k])
+            return v
+
+    def exon_of(self, pack_hex: str) -> str:
+        """The gene list an intron list was derived from (its own id when it names none)."""
+        return str(self.get(pack_hex).header.get("derived_from") or pack_hex)
 
     def row_gene(self, pack_hex: str) -> np.ndarray:
         key = ("rg", pack_hex)
@@ -789,15 +905,26 @@ class Study:
         self.io_threads: int = T.io_threads(io_threads, transport)
         self.verify = _env_flag("SINGLET_S1_VERIFY") if verify is None else bool(verify)
         self.samples: Dict[str, SampleRef] = {}
+        #: objects beside gene expression (surface proteins, sample tags, guides, receptors), by sample
+        self.companions: Dict[str, List[K.CompanionRef]] = {}
         for sd in doc["samples"]:
             sm = _sample_ref(sd)
             self.samples[sm.gsm] = sm
+            if sd.get("extra_objects"):
+                self.companions[sm.gsm] = K.refs_of(sd)
+        #: samples whose only libraries are others: GSM -> manifest entry
+        self.samples_without_expression: Dict[str, dict] = {}
+        for sd in doc.get("samples_without_expression") or []:
+            self.samples_without_expression[sd["gsm"]] = sd
+            self.companions[sd["gsm"]] = K.refs_of(sd)
+        self._companion_info: Dict[str, dict] = {}
         self.gsm_ids: List[str] = list(self.samples)
         self.study_files: dict = doc.get("study_files") or {}
         self._resolver = _resolver_for(transport)
         self._lock = threading.Lock()
         self._maps: Dict[tuple, np.ndarray] = {}
         self._study_meta: Optional[dict] = None
+        self._genes: Optional[Tuple[np.ndarray, np.ndarray]] = None
 
     # ------------------------------------------------------------------ metadata
     @property
@@ -814,7 +941,7 @@ class Study:
 
         def regen(recipe_id: str, params: dict) -> bytes:
             if name == "feature_vocab.json":
-                return self._resolver.get(self.packs["exon"]).vocab_json()
+                return self._resolver.get(self.exon_pack()).vocab_json()
             raise S1Error(
                 f"{name} is derived by recipe {recipe_id}; use the legacy tools to regenerate it"
             )
@@ -838,11 +965,48 @@ class Study:
 
     def feature_vocab(self) -> dict:
         """The study's ``feature_vocab.json`` content, regenerated from the vocabulary pack."""
-        pk = self._resolver.get(self.packs["exon"])
+        pk = self._resolver.get(self.exon_pack())
         return json.loads(pk.vocab_json().decode("utf-8"))
 
+    def exon_pack(self) -> str:
+        """The gene list the study names (a manifest over samples of two references may name both: the first)."""
+        p = self.packs["exon"]
+        return p[0] if isinstance(p, (list, tuple)) else p
+
+    def sample_pack(self, gsm: str) -> str:
+        """The gene list one sample's matrices are stored on."""
+        for name in (EXON, INTRON):
+            m = self.samples[gsm].members.get(name)
+            rows = (m.meta.get("names") or {}).get("rows") if m is not None else None
+            if isinstance(rows, dict) and rows.get("pack"):
+                pk = str(rows["pack"])
+                return self._resolver.exon_of(pk) if name == INTRON else pk
+        return self.exon_pack()
+
+    def ribosomal_measured(self, gsm: str) -> bool:
+        """Whether the sample was counted against a reference with the ribosomal RNA genes."""
+        return bool(len(self._resolver.ribosomal(self.sample_pack(gsm))[0]))
+
     def gene_table(self) -> Tuple[np.ndarray, np.ndarray]:
-        return self._resolver.gene_table(self.packs["exon"])
+        """(gene_ids, gene_names) of the study: its gene list, then the ribosomal genes only other samples of it have."""
+        with self._lock:
+            v = self._genes
+        if v is None:
+            ids, names = self._resolver.gene_table(self.exon_pack())
+            have = set(ids[RB.rows(ids)].tolist())
+            for pk in sorted({self.sample_pack(g) for g in self.samples} - {self.exon_pack()}):
+                rid, rname = self._resolver.ribosomal(pk)
+                new = np.array([g not in have for g in rid], dtype=bool)
+                if new.any():
+                    ids, names = (
+                        np.concatenate([ids, rid[new]]),
+                        np.concatenate([names, rname[new]]),
+                    )
+                    have.update(rid[new].tolist())
+            v = (ids, names)
+            with self._lock:
+                self._genes = v
+        return v
 
     def __repr__(self) -> str:
         return f"Study({self.gse!r}, {len(self.samples)} samples, rev={self.rev[:8]!r}, base={self.transport.base!r})"
@@ -930,12 +1094,76 @@ class Study:
         return _study_cells(self, where, **kw)
 
     def modalities(self, gsm: Optional[str] = None) -> List[str]:
-        """The ``modalities=`` names one sample (or, with no ``gsm``, any sample of the study) carries, from the manifest."""
-        gsms = [gsm.strip().upper()] if gsm else self.gsm_ids
+        """The ``modalities=`` names one sample (or, with no ``gsm``, any sample of the study) carries, from the manifest (and the tag
+        list of an antibody library, which can hold sample tags too)."""
+        gsms = [gsm.strip().upper()] if gsm else [*self.gsm_ids, *self.samples_without_expression]
         have = set()
         for g in gsms:
-            have.update(_sample_modalities(self.samples[g]))
+            have.update(self.sample_modalities(g))
         return [k for k in MODALITIES if k in have]
+
+    def sample_modalities(self, gsm: str) -> List[str]:
+        """The modalities of one sample, those in objects of their own included."""
+        if gsm not in self.samples and gsm not in self.samples_without_expression:
+            raise KeyError(f"{gsm} is not in {self.gse}")
+        have = set(_sample_modalities(self.samples[gsm])) if gsm in self.samples else set()
+        for r in self.companions.get(gsm, []):
+            have.update(K.modalities_of(self, r))
+        return [k for k in MODALITIES if k in have]
+
+    def companion_files(self) -> "Any":
+        """Every file beside the gene expression ones, as a DataFrame: sample, modality, library, size, link."""
+        import pandas as pd
+
+        rows = [
+            {
+                "gsm_id": r.gsm,
+                "modality": r.modality,
+                "library": r.library,
+                "n_cells": r.raw.get("n_cells"),
+                "bytes": r.bytes,
+                "with_expression": g in self.samples,
+                "url": self.transport.url(r.key),
+            }
+            for g, refs in self.companions.items()
+            for r in refs
+        ]
+        return pd.DataFrame(
+            rows,
+            columns=["gsm_id", "modality", "library", "n_cells", "bytes", "with_expression", "url"],
+        )
+
+    def companion_table(self, gsm: str, name: str, library: Optional[str] = None):
+        """One table of a sample's other libraries as stored: ``"tags"``, ``"tag_counts"``, ``"tag_calls"``, ``"receptor_cells"`` or
+        ``"receptor_contigs"`` (see :func:`singlet.s1.companions.table`)."""
+        return K.table(self, gsm, name, library)
+
+    def companion_path(self, gsm: str, modality: Optional[str] = None) -> List[Path]:
+        """Paths of a sample's files beside gene expression, downloaded to the cache and checked against their SHA-256."""
+        m = None if modality is None else normalize_modalities(modality)[0]
+        refs = [
+            r
+            for r in self.companions.get(gsm.strip().upper(), [])
+            if m is None or m in K.modalities_of(self, r)
+        ]
+        if not refs:
+            raise ModalityUnavailable(f"{gsm} has no {m or 'files beside gene expression'}")
+        if self.transport.is_local():
+            return [Path(self.transport.path(r.key)) for r in refs]  # type: ignore[attr-defined]
+        io = self.io_budget()
+        return [_mirror_object(self, r, cache_root(), io) for r in refs]
+
+    def barcodes(self, gsm: str) -> np.ndarray:
+        """The barcode of every row of a sample's cells table."""
+        sm = self.samples[gsm]
+        cm = sm.members[CELLS]
+        src = self.source_for(sm)
+        rd, cols = _sample_columns(
+            src.read_ranges([(cm.off, cm.len)], parallel=False, gap=0)[0],
+            self._resolver,
+            ["barcode"],
+        )
+        return np.asarray(cols["barcode"], dtype=object)
 
     def request_plan(
         self,
@@ -1172,6 +1400,7 @@ def _read_sample(
     them is skipped; a requested member it lacks is simply absent from the result."""
     own_src = src is None
     src = src or study.source_for(sm, io)
+    cells_only = members is not None and len(members) == 0
     if members is None:
         members = ([EXON] if want_exon else []) + ([INTRON] if want_intron else [])
     wanted_all = list(dict.fromkeys(members))
@@ -1190,7 +1419,7 @@ def _read_sample(
         if EXON in wanted and (em is None or em.len == 0):
             return skip(f"{EXON} is missing")
         present = [n for n in wanted if n == EXON or _member_has_data(sm, n)]
-        if not present and SPATIAL_POS not in stored_wanted:
+        if not present and SPATIAL_POS not in stored_wanted and not cells_only:
             return skip(
                 f"{wanted_all[0]} is missing"
                 if len(wanted_all) == 1
@@ -1474,14 +1703,25 @@ _OBS_STUDY_COLS = (
 )
 
 
-def _gene_keep(study: Study, genes: Optional[Sequence[str]]):
-    """-> (keep_map int32 or None, n_genes, var_ids, var_names) for the requested genes (None = all)."""
+def _gene_keep(study: Study, genes: Optional[Sequence[str]], gsms: Sequence[str] = ()):
+    """-> (keep_map int32 or None, n_genes, var_ids, var_names) for the requested genes (None = all). Ribosomal rows stay only when
+    one of the samples ``gsms`` was counted against them."""
     ids, names = study.gene_table()
-    if genes is None:
+    keep = np.ones(len(ids), dtype=bool)
+    ribo = RB.rows(ids)
+    if len(gsms) and ribo.any():
+        have = {
+            g
+            for pk in {study.sample_pack(s) for s in gsms}
+            for g in study._resolver.ribosomal(pk)[0]
+        }
+        keep = ~ribo | np.array([g in have for g in ids.tolist()], dtype=bool)
+    if genes is None and keep.all():
         return None, len(ids), ids, names
-    from singlet._loader import _gene_keep_mask
+    if genes is not None:
+        from singlet._loader import _gene_keep_mask
 
-    keep = _gene_keep_mask([str(x) for x in ids], [str(x) for x in names], genes)
+        keep = keep & _gene_keep_mask([str(x) for x in ids], [str(x) for x in names], genes)
     if not keep.any():
         return np.full(len(ids), -1, dtype=np.int32), 0, ids[:0], names[:0]
     new = np.cumsum(keep).astype(np.int32) - 1
@@ -1489,10 +1729,12 @@ def _gene_keep(study: Study, genes: Optional[Sequence[str]]):
     return kmap, int(keep.sum()), ids[keep], names[keep]
 
 
-def _gene_axis(study: Study, genes: Optional[Sequence[str]], mods: Sequence[str]):
+def _gene_axis(
+    study: Study, genes: Optional[Sequence[str]], mods: Sequence[str], gsms: Sequence[str] = ()
+):
     """``_gene_keep`` when a gene-level modality is asked for; otherwise no gene axis (no pack is needed)."""
     if any(MODALITIES[k].slot != "obsm" for k in mods):
-        return _gene_keep(study, genes)
+        return _gene_keep(study, genes, gsms)
     empty = np.array([], dtype=object)
     return None, 0, empty, empty
 
@@ -1867,7 +2109,12 @@ def modality_anndata(adata, name: str):
         raise KeyError(f"{name!r} is not in obsm; this AnnData has {list(adata.obsm.keys())}")
     names = (adata.uns.get("obsm_features") or {}).get(k)
     var = None if names is None else pd.DataFrame(index=pd.Index([str(x) for x in names]))
-    out = ad.AnnData(X=adata.obsm[k], obs=adata.obs.copy(), var=var)
+    x = adata.obsm[k]
+    if hasattr(x, "to_numpy"):
+        if k == "receptors":
+            raise KeyError("receptors is a table: use adata.obsm['receptors'] and the obs columns")
+        x = x.to_numpy()
+    out = ad.AnnData(X=x, obs=adata.obs.copy(), var=var)
     out.uns["modality"] = k
     return out
 
@@ -1903,6 +2150,13 @@ def _study_to_anndata(
     Samples with ``spatial_positions.tsv`` (Visium) also return the ``spatial`` modality when ``modalities`` is not given, in
     the Squidpy / Scanpy layout (see :data:`MODALITIES`). ``spatial_images`` names the tissue images to download and put in
     ``uns["spatial"][gsm]["images"]`` (``"lowres"``, ``"hires"``; an empty tuple loads none)."""
+    lone = _split_lone(study, samples)
+    if lone:
+        io = study.io_budget(io_threads)
+        out = _lone_anndata(
+            study, lone, modalities, io, study.sample_threads(concurrency, io, len(lone))
+        )
+        return _apply_obs_filter(out, obs_filter) if obs_filter else out
     mods = normalize_modalities(modalities, layers=layers)
     gsms = _select_samples(study, samples, obs_filter)
     if not gsms:
@@ -1916,8 +2170,10 @@ def _study_to_anndata(
         modalities is not None
     ):  # the default degrades as before (no intron matrix: no unspliced layer)
         _check_modalities(study, gsms, mods)
+    comp = _companion_mods(study, gsms, mods) if modalities is not None else ()
+    all_mods, mods = mods, tuple(m for m in mods if m not in comp)
     members = _members_for(mods)
-    kmap, n_genes, var_ids, var_names = _gene_axis(study, genes, mods)
+    kmap, n_genes, var_ids, var_names = _gene_axis(study, genes, mods, gsms)
     io = study.io_budget(io_threads)
     conc = study.sample_threads(concurrency, io, len(gsms))
     ncpu = os.cpu_count() or 4
@@ -1955,7 +2211,7 @@ def _study_to_anndata(
     skipped = []
     ok: List[_SampleData] = []
     for r in results:
-        if r.skipped or r.empty:
+        if r.skipped or (r.empty and mods):
             reason = r.skipped or "count matrix has no usable features"
             skipped.append({"gsm_id": r.gsm, "reason": reason})
             warnings.warn(f"{r.gsm} skipped: {reason} (in {study.gse})", UserWarning, stacklevel=3)
@@ -2011,8 +2267,15 @@ def _study_to_anndata(
         study=study,
         spatial_images=spatial_images,
     )
+    if adata.n_vars:
+        RB.mark(
+            adata,
+            np.concatenate([np.full(len(r.sel), study.ribosomal_measured(r.gsm)) for r in ok]),
+            stacklevel=4,
+        )
+    _attach_companions(study, adata, [r.gsm for r in ok], comp, io, conc)
     _attach_uns(adata, study, [r.gsm for r in ok], skipped)
-    adata.uns["singlet_s1"]["modalities"] = list(mods)
+    adata.uns["singlet_s1"]["modalities"] = list(all_mods)
     if obs_filter:
         adata = _apply_obs_filter(adata, obs_filter)
     return adata
@@ -2129,8 +2392,10 @@ def _study_cells(
         modalities is not None
     ):  # the default degrades as before (no intron matrix: no unspliced layer)
         _check_modalities(study, gsms, mods)
+    comp = _companion_mods(study, gsms, mods) if modalities is not None else ()
+    all_mods, mods = mods, tuple(m for m in mods if m not in comp)
     members = _members_for(mods)
-    kmap, n_genes, var_ids, var_names = _gene_axis(study, genes, mods)
+    kmap, n_genes, var_ids, var_names = _gene_axis(study, genes, mods, gsms)
     io = study.io_budget(io_threads)
     conc = study.sample_threads(concurrency, io, len(gsms))
     dec_threads = threads if threads is not None else max(1, (os.cpu_count() or 4) // conc)
@@ -2169,7 +2434,7 @@ def _study_cells(
     else:
         with ThreadPoolExecutor(conc, thread_name_prefix="singlet-sample") as ex:
             results = list(ex.map(work, gsms))
-    ok = [r for r in results if not r.skipped and not r.empty]
+    ok = [r for r in results if not r.skipped and not (r.empty and mods)]
     if not ok:
         return ad.AnnData(
             X=np.zeros((0, n_genes), dtype=np.int32),
@@ -2213,11 +2478,18 @@ def _study_cells(
         var_names,
         explicit=modalities is not None,
     )
+    if adata.n_vars:
+        RB.mark(
+            adata,
+            np.concatenate([np.full(len(r.sel), study.ribosomal_measured(r.gsm)) for r in ok]),
+            stacklevel=4,
+        )
+    _attach_companions(study, adata, [r.gsm for r in ok], comp, io, conc)
     adata.uns["singlet_s1"] = {
         "gse": study.gse,
         "rev": study.rev,
         "base": study.transport.base,
-        "modalities": list(mods),
+        "modalities": list(all_mods),
     }
     return adata
 
@@ -2248,7 +2520,8 @@ def load(
 
     ``modalities`` (a name or a list, see :data:`MODALITIES`) fetches only the members those modalities need: ``"counts"``
     (X; exon + intron), ``"spliced"`` (exon only), ``"unspliced"`` (intron only), ``"splice_junctions"`` / ``"psi"`` (the
-    junction matrix only), ``"mt"``, ``"vdj"``. The per-cell ``cells`` table is always read. Default: counts + both layers."""
+    junction matrix only), ``"mt"``, ``"vdj"``, and from the libraries beside gene expression ``"protein"``, ``"hashtags"``, ``"guides"`` and
+    ``"receptors"`` (:mod:`singlet.s1.companions`). The per-cell ``cells`` table is always read. Default: counts + both layers."""
     kw["modalities"] = modalities
     s = str(source).strip()
     p = Path(s).expanduser()
@@ -2341,6 +2614,8 @@ def load_s2(
 
     path = str(path)
     rd = S2Reader(path)
+    if CELLS not in rd.members and ("tags.json" in rd.members or "vdj_cells.parquet" in rd.members):
+        return _load_companion_file(path, rd, modalities)
     members = {
         n: MemberRef(
             n, mi.kind, mi.off, mi.len, mi.digest.hex() if mi.digest else None, None, None, mi.meta
@@ -2407,8 +2682,69 @@ def load_s2(
     adata = _build_anndata(
         [sd], [perm], mods, obs, n_genes, var_ids, var_names, explicit=modalities is not None
     )
+    RB.mark(adata, np.ones(adata.n_obs, dtype=bool))
     adata.uns["singlet_s1"] = {"sample_object": path, "modalities": list(mods)}
     return adata
+
+
+def _load_companion_file(path: str, rd, modalities) -> "anndata.AnnData":
+    """A downloaded tag or receptor file on its own: its cells, without genes."""
+    size = os.path.getsize(path)
+    vdj = "vdj_cells.parquet" in rd.members
+    entry = {
+        "gsm": rd.sample_id,
+        "extra_objects": [
+            {
+                "kind": "vdj" if vdj else "adt",
+                "library": rd.sample_id,
+                "key": os.path.basename(path),
+                "bytes": size,
+                "format": K.VDJ_FORMAT if vdj else K.TAGS_FORMAT,
+                "members": {
+                    n: {"kind": m.kind, "off": m.off, "len": m.len} for n, m in rd.members.items()
+                },
+            }
+        ],
+    }
+    doc = {
+        "format": "singlet-s1",
+        "manifest_version": 1,
+        "gse": "GSE0",
+        "samples": [],
+        "samples_without_expression": [entry],
+    }
+    t = T.DirTransport(os.path.dirname(os.path.abspath(path)) or ".")
+    st = Study(doc, t, {"origin": "file"}, concurrency=1)
+    adata = _lone_anndata(st, [rd.sample_id], modalities, st.io_budget(), 1)
+    adata.uns = {k: v for k, v in adata.uns.items() if k == "obsm_features"}
+    adata.uns["singlet_s1"] = {"sample_object": path}
+    return adata
+
+
+def _mirror_object(
+    st: Study, sm, root: Path, io, *, force: bool = False, verify: bool = True
+) -> Path:
+    """One object of the study (a sample's, or one beside it) under ``root``, written whole and checked against its SHA-256."""
+    dest = root / Path(*sm.key.split("/")[1:])
+    if dest.exists() and dest.stat().st_size == sm.bytes and not force:
+        return dest
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    src = _RemoteSource(st.transport, sm.key, sm.bytes, io)
+    tmp = dest.with_suffix(dest.suffix + f".part{os.getpid()}")
+    h = hashlib.sha256()
+    with open(tmp, "wb") as fh:
+        pos, step = 0, 64 << 20
+        while pos < sm.bytes:
+            n = min(step, sm.bytes - pos)
+            buf = src.read(pos, n, parallel=True)
+            fh.write(buf)
+            h.update(buf)
+            pos += n
+    if verify and sm.sha256 and h.hexdigest() != str(sm.sha256).lower():
+        tmp.unlink(missing_ok=True)
+        raise S1Error(f"{sm.gsm}: sha256 of the downloaded object does not match the manifest")
+    os.replace(tmp, dest)
+    return dest
 
 
 def download_study(
@@ -2421,43 +2757,39 @@ def download_study(
     concurrency: int = 4,
     verify: bool = True,
 ) -> Path:
-    """Mirror a study for offline use: the manifest, the sample objects (whole-object sha256 verified) and the packs they need.
+    """Mirror a study for offline use: the manifest, the sample objects and the objects beside them (surface proteins, sample tags,
+    guides, receptors; whole-object sha256 verified) and the packs they need.
 
     The layout is the server's (``<root>/s1/m/<GSE>.json``, ``<root>/s1/s/<GSM>/<d>.s1``); returns the manifest path. ``load``
     prefers the local copies in the default cache directory automatically."""
     st = open_study(gse, base=base, force=force)
     root = (Path(output_dir) if output_dir else cache_root().parent) / "s1"
-    gsms = list(samples) if samples is not None else st.gsm_ids
+    gsms = list(samples) if samples is not None else [*st.gsm_ids, *st.samples_without_expression]
     io = st.io_budget()  # one request budget for the whole download
+    objects = [
+        st.samples[g] for g in gsms if g in st.samples or g not in st.samples_without_expression
+    ]
+    objects += [r for g in gsms for r in st.companions.get(g, [])]
 
-    def one(g: str) -> None:
-        sm = st.samples[g]
-        dest = root / Path(*sm.key.split("/")[1:])
-        if dest.exists() and dest.stat().st_size == sm.bytes and not force:
-            return
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        src = _RemoteSource(st.transport, sm.key, sm.bytes, io)
-        tmp = dest.with_suffix(dest.suffix + f".part{os.getpid()}")
-        h = hashlib.sha256()
-        with open(tmp, "wb") as fh:
-            pos, step = 0, 64 << 20
-            while pos < sm.bytes:
-                n = min(step, sm.bytes - pos)
-                buf = src.read(pos, n, parallel=True)
-                fh.write(buf)
-                h.update(buf)
-                pos += n
-        if verify and sm.sha256 and h.hexdigest() != str(sm.sha256).lower():
-            tmp.unlink(missing_ok=True)
-            raise S1Error(f"{g}: sha256 of the downloaded object does not match the manifest")
-        os.replace(tmp, dest)
+    def one(o) -> None:
+        _mirror_object(st, o, root, io, force=force, verify=verify)
 
-    with ThreadPoolExecutor(max(1, min(concurrency, len(gsms)))) as ex:
-        list(ex.map(one, gsms))
+    with ThreadPoolExecutor(max(1, min(concurrency, len(objects)))) as ex:
+        list(ex.map(one, objects))
     mp = root / "m" / f"{st.gse}.json"
     mp.parent.mkdir(parents=True, exist_ok=True)
     mp.write_text(json.dumps(st.doc), encoding="utf-8")
-    for pid in {v for v in st.packs.values() if v}:
+    named = {
+        p for v in st.packs.values() if v for p in (v if isinstance(v, (list, tuple)) else [v])
+    }
+    for (
+        sm
+    ) in st.samples.values():  # a sample can be stored on another gene list than the study names
+        for m in sm.members.values():
+            rows = (m.meta.get("names") or {}).get("rows")
+            if isinstance(rows, dict) and rows.get("pack"):
+                named.add(str(rows["pack"]))
+    for pid in sorted(named):
         try:
             st._resolver.get(pid)
         except Exception as e:  # noqa: BLE001

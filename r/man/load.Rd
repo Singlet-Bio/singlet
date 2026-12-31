@@ -70,7 +70,12 @@ called cell's estimated ambient molecules removed; never part of the
 default), \code{"splice_junctions"} and \code{"psi"}
 (\code{altExp}s on the junctions; junction matrix only, \code{psi} is
 the true percent spliced in), \code{"mt"} and \code{"vdj"}
-(\code{altExp}s). The cell table is always read. \code{NULL} (default)
+(\code{altExp}s). From the libraries beside gene expression:
+\code{"protein"}, \code{"hashtags"} and \code{"guides"} (\code{altExp}s
+\code{adt}, \code{hto} and \code{crispr}, the tag of each cell in
+\code{colData}) and \code{"receptors"} (chains and clonotype in
+\code{colData}; needs the \pkg{nanoparquet} package). A sample without
+gene expression loads with these alone. The cell table is always read. \code{NULL} (default)
 returns counts, spliced and unspliced. A modality that no requested sample
 carries stops with a message listing what the study has (see
 \code{\link{singlet_study_modalities}}). A legacy bundle is downloaded

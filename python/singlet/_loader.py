@@ -474,6 +474,12 @@ def load(
         exon matrix only), ``"unspliced"`` (``layers["unspliced"]``, intron matrix
         only), ``"splice_junctions"`` and ``"psi"`` (``obsm``, junction matrix
         only; ``psi`` is the true float PSI), ``"mt"`` and ``"vdj"`` (``obsm``).
+        From the libraries beside gene expression, each a small file of its own:
+        ``"protein"`` and ``"hashtags"`` (``obsm["adt"]`` and ``obsm["hto"]``,
+        DataFrames of molecules per cell; the tag of each cell in ``obs``),
+        ``"guides"`` (``obsm["crispr"]``) and ``"receptors"`` (clonotype in ``obs``,
+        chains in ``obsm["receptors"]``). Samples without gene expression load
+        with these alone.
         Feature names of an ``obsm`` modality are in
         ``uns["obsm_features"][name]``; :func:`singlet.s1.client.modality_anndata`
         turns one into its own AnnData. Without ``"counts"``, ``X`` is ``None``.
@@ -562,6 +568,9 @@ def load(
             index_unique="-",
             merge="first",
         )
+        from singlet.s1 import ribosomal
+
+        ribosomal.mark_concat(combined, parts)
         # concat drops .uns; keep the record of samples skipped as empty.
         import pandas as pd
 

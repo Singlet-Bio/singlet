@@ -1,7 +1,7 @@
 Package: singlet
 Type: Package
 Title: Access the Singlet Single-Cell Atlas
-Version: 1.4.15
+Version: 1.4.16
 Authors@R: c(
     person("Zach", "DeBruine", email = "zacharydebruine@gmail.com",
            role = c("aut", "cre", "cph")),
@@ -44,6 +44,7 @@ Suggests:
     SpatialExperiment,
     png,
     digest,
+    nanoparquet,
     testthat (>= 3.1.7),
     withr,
     knitr,

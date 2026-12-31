@@ -12,8 +12,8 @@ authors:
     given-names: Zachary
     affiliation: "Grand Valley State University"
     email: debruinz@gvsu.edu
-version: 1.4.15
-date-released: 2026-12-29
+version: 1.4.16
+date-released: 2026-12-30
 license: MIT
 url: "https://singlet.bio"
 repository-code: "https://github.com/Singlet-Bio/singlet"

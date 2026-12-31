@@ -48,6 +48,7 @@
 .s1_mem$requests <- 0L
 .s1_mem$bytes <- 0
 .s1_mem$studies <- list()
+.s1_mem$tag_info <- list()
 .s1_mem$packs <- list()
 .s1_mem$vocab <- list()
 .s1_mem$pack_index <- list()
@@ -64,6 +65,7 @@
 }
 .s1_clear_memory <- function() {
     .s1_mem$studies <- list()
+    .s1_mem$tag_info <- list()
     .s1_mem$packs <- list()
     .s1_mem$vocab <- list()
     .s1_mem$pack_index <- list()
@@ -347,8 +349,10 @@
     samples <- doc$samples
     gsm <- vapply(samples, function(s) s$gsm, character(1))
     names(samples) <- gsm
+    lone <- doc$samples_without_expression  # samples whose only libraries are others (R/companions.R)
+    if (length(lone)) names(lone) <- vapply(lone, function(s) s$gsm, character(1))
     structure(list(gse = doc$gse, doc = doc, rev = doc$rev, reference_build = doc$reference_build, packs = doc$packs,
-                   samples = samples, gsm_ids = unname(gsm), transport = tr, root = root, source = source),
+                   samples = samples, gsm_ids = unname(gsm), without_expression = lone, transport = tr, root = root, source = source),
               class = "singlet_study")
 }
 
@@ -552,11 +556,18 @@ print.singlet_study <- function(x, ...) {
     mt = "mt_heteroplasmy.1pz",
     vdj = "vdj_gene_usage.1pz",
     atac = "atac_peak_counts.1pz",                         # altExp: ATAC cut sites per peak
-    gene_activity = "atac_gene_activity.1pz")              # altExp: ATAC fragments per gene
+    gene_activity = "atac_gene_activity.1pz",              # altExp: ATAC fragments per gene
+    # from libraries beside gene expression, normally in objects of their own (R/companions.R)
+    adt = "adt_counts.1pz",                                # altExp: molecules per surface protein
+    hto = "hto_counts.1pz",                                # altExp: molecules per sample tag, and the calls in colData
+    crispr = "crispr_counts.1pz",                          # altExp: molecules per guide
+    receptors = character(0))                              # colData: T and B cell receptor chains and clonotype
 .s1_modality_alias <- c(x = "counts", exon = "spliced", intron = "unspliced", junctions = "splice_junctions",
                         sj = "splice_junctions", splice_psi = "psi", mt_heteroplasmy = "mt", vdj_gene_usage = "vdj",
                         peaks = "atac", chromatin = "atac", ambient = "ambient_corrected",
-                        ambient_corrected_counts = "ambient_corrected")
+                        ambient_corrected_counts = "ambient_corrected", protein = "adt", proteins = "adt", cite = "adt",
+                        surface_protein = "adt", antibody = "adt", hashtag = "hto", hashtags = "hto", guides = "crispr",
+                        receptor = "receptors", tcr = "receptors", bcr = "receptors", clonotypes = "receptors")
 .s1_gene_members <- c("exon_counts.1pz", "intron_counts.1pz")  # what a read fetches when no modality is named
 .s1_gene_level_members <- c(.s1_gene_members, "ambient_corrected_counts.1pz")  # matrices whose rows are on the gene axis
 .s1_gene_modalities <- c("counts", "spliced", "unspliced", "ambient_corrected")
@@ -587,12 +598,12 @@ print.singlet_study <- function(x, ...) {
 .s1_sample_modalities <- function(sm) {
     Filter(function(k) {
         mem <- if (k == "counts") "exon_counts.1pz" else .s1_modality_members[[k]]
-        all(vapply(mem, function(n) .s1_member_has_data(sm, n), NA))
+        length(mem) > 0L && all(vapply(mem, function(n) .s1_member_has_data(sm, n), NA))
     }, names(.s1_modality_members))
 }
 
 .s1_check_modalities <- function(study, gsms, mods) {
-    have <- unique(unlist(lapply(gsms, function(g) .s1_sample_modalities(study$samples[[g]]))))
+    have <- unique(unlist(lapply(gsms, function(g) .s1_all_modalities(study, g))))
     have <- intersect(names(.s1_modality_members), have)
     missing <- setdiff(mods, have)
     if (length(missing) > 0L) {
@@ -608,17 +619,19 @@ print.singlet_study <- function(x, ...) {
 #' Modalities of a per-sample study
 #'
 #' The names \code{load(modalities = )} and \code{singlet_cells(modalities = )} accept that a study's samples carry,
-#' read from the manifest (no sample bytes are fetched).
+#' read from the manifest (and the tag list of an antibody library, which can hold sample tags too).
 #'
 #' @param x A \code{singlet_study} or a GEO Series accession.
 #' @param gsm Optional sample accession: only that sample's modalities.
 #' @return A character vector: a subset of \code{counts}, \code{spliced}, \code{unspliced}, \code{ambient_corrected}, \code{splice_junctions},
-#'   \code{psi}, \code{mt}, \code{vdj}, \code{atac}, \code{gene_activity}.
+#'   \code{psi}, \code{mt}, \code{vdj}, \code{atac}, \code{gene_activity},
+#'   \code{adt} (surface proteins), \code{hto} (sample tags), \code{crispr} (guides), \code{receptors}.
+#' @seealso \code{\link{singlet_companion_files}}
 #' @export
 singlet_study_modalities <- function(x, gsm = NULL) {
     study <- if (inherits(x, "singlet_study")) x else singlet_study(x)
-    gsms <- if (is.null(gsm)) study$gsm_ids else toupper(gsm)
-    have <- unique(unlist(lapply(gsms, function(g) .s1_sample_modalities(study$samples[[g]]))))
+    gsms <- if (is.null(gsm)) c(study$gsm_ids, names(study$without_expression)) else toupper(gsm)
+    have <- unique(unlist(lapply(gsms, function(g) .s1_all_modalities(study, g))))
     intersect(names(.s1_modality_members), have)
 }
 
@@ -694,9 +707,14 @@ singlet_study_modalities <- function(x, gsm = NULL) {
     groups
 }
 
+# Where the cache keeps an object: s/<GSM>/ for a sample's own, e/<GSM>/ for one beside it (R/companions.R).
+.s1_cached_path <- function(root, sm) {
+    file.path(root, if (grepl("/e/", sm$key, fixed = TRUE)) "e" else "s", sm$gsm, basename(sm$key))
+}
+
 # The sample object on disk (the cache's copy, or the local study's own file) when it is there whole, else NULL.
 .s1_local_object <- function(study, sm) {
-    p <- file.path(study$root, "s", sm$gsm, basename(sm$key))
+    p <- .s1_cached_path(study$root, sm)
     if (study$transport$kind == "dir") p <- file.path(study$transport$root, sm$key)
     if (file.exists(p) && file.size(p) == sm$bytes) p else NULL
 }
@@ -827,11 +845,11 @@ singlet_study_modalities <- function(x, gsm = NULL) {
     if (is.null(cm)) .s1_stop(sprintf("%s: the sample object has no cells table", gsm))
     if ("exon_counts.1pz" %in% members && (is.null(em) || em$len == 0)) return(list(skipped = "exon_counts.1pz is missing"))
     present <- Filter(function(n) n == "exon_counts.1pz" || .s1_member_has_data(sm, n), members)
-    if (length(present) == 0L) {
+    if (length(present) == 0L && length(members) > 0L) {
         return(list(skipped = if (length(members) == 1L) paste(members, "is missing") else
             sprintf("none of %s is present", paste(members, collapse = ", "))))
     }
-    total <- cm$len + sum(vapply(present, function(n) as.numeric(mem[[n]]$len), numeric(1)))
+    total <- cm$len + sum(0, vapply(present, function(n) as.numeric(mem[[n]]$len), numeric(1)))
     local_obj <- file.exists(file.path(study$root, "s", sm$gsm, basename(sm$key))) || study$transport$kind == "dir"
     whole <- local_obj || total <= whole_max
     names_m <- c("cells", present)
@@ -1072,9 +1090,13 @@ singlet_study_modalities <- function(x, gsm = NULL) {
 # ---------------------------------------------------------------------------
 # Study -> SingleCellExperiment
 # ---------------------------------------------------------------------------
-.s1_axis <- function(study) {
-    v <- .s1_vocab(study, study$packs$exon)
-    list(gene_id = v$gene_id, gene_name = v$gene_name)
+.s1_axis <- function(study, gsms) {
+    v <- .s1_vocab(study, .s1_study_pack(study))
+    # ribosomal rows: those of the samples being read, whichever gene list the study names
+    ribo <- .s1_ribosomal(study, gsms)
+    keep <- !.ribo_rows(v$gene_id) | v$gene_id %in% ribo$gene_id
+    new <- !(ribo$gene_id %in% v$gene_id)
+    list(gene_id = c(v$gene_id[keep], ribo$gene_id[new]), gene_name = c(v$gene_name[keep], ribo$gene_name[new]))
 }
 
 # A sample that cannot be read is skipped with the reason; an integrity failure (a server that ignores Range, a replaced object)
@@ -1091,10 +1113,18 @@ singlet_study_modalities <- function(x, gsm = NULL) {
                            sample_facts = TRUE, spatial = FALSE, spatial_images = "lowres") {
     .require_sce("load()")
     spatial_images <- .s1_sp_check_images(spatial_images)
+    lone <- names(study$without_expression)
+    asked <- if (is.null(gsms)) (if (length(study$gsm_ids) == 0L) lone) else intersect(as.character(gsms), lone)
+    if (length(asked) > 0L) {
+        if (length(asked) < length(unique(gsms))) {
+            .s1_stop(sprintf("%s: no gene expression; load these samples in a call of their own", paste(asked, collapse = ", ")))
+        }
+        return(.s1_read_lone(study, asked, modalities, .s1_io_threads(io_threads, study$transport)))
+    }
     mods <- .s1_normalize_modalities(modalities)
     gene_axis <- any(mods %in% .s1_gene_modalities)
-    axis <- if (gene_axis) .s1_axis(study) else list(gene_id = character(0), gene_name = character(0))
-    n_genes <- length(axis$gene_id)
+    axis <- list(gene_id = character(0), gene_name = character(0))
+    n_genes <- 0L
     all_gsms <- study$gsm_ids
     skipped <- character(0)
     if (is.null(gsms)) {
@@ -1105,9 +1135,17 @@ singlet_study_modalities <- function(x, gsm = NULL) {
         skipped[absent] <- "not in this study; excluded when it was packed"
         targets <- gsms[gsms %in% all_gsms]
     }
+    if (gene_axis) {
+        axis <- .s1_axis(study, targets)
+        n_genes <- length(axis$gene_id)
+    }
     n_asked <- length(targets) + length(skipped)
     if (!is.null(modalities) && length(targets) > 0L) .s1_check_modalities(study, targets, mods)
+    all_mods <- mods
+    comp <- if (is.null(modalities)) character(0) else .s1_split_companions(study, targets, mods)
+    mods <- setdiff(mods, comp)
     members <- .s1_members_for(mods)
+    if (is.null(members)) members <- character(0)
     study_meta <- .s1_study_file(study, "study_meta.json")
     gsm_meta_map <- if (!is.null(study_meta)) study_meta$gsm_meta else NULL
     facts <- if (isTRUE(sample_facts)) .sample_facts_for_study(study) else list()
@@ -1118,7 +1156,7 @@ singlet_study_modalities <- function(x, gsm = NULL) {
     ok <- list(); coldata_rows <- list()
     for (g in targets) {
         r <- res[[g]]
-        if (is.null(r$skipped) && .s1_sample_empty(r)) r$skipped <- "count matrix has no usable features"
+        if (is.null(r$skipped) && length(mods) > 0L && .s1_sample_empty(r)) r$skipped <- "count matrix has no usable features"
         if (!is.null(r$skipped)) {
             skipped[[g]] <- r$skipped
             next
@@ -1153,12 +1191,13 @@ singlet_study_modalities <- function(x, gsm = NULL) {
     }
     coldata <- .sample_facts_factorize(.s1_label_rbind(unname(coldata_rows)))
     rownames(coldata) <- parts$cn
-    sce <- .s1_make_sce(parts, coldata)
+    sce <- .ribo_mark(.s1_make_sce(parts, coldata), .s1_ribo_measured(study, ok))
+    sce <- .s1_attach_companions(sce, study, unname(ok), comp, .s1_io_threads(io_threads, study$transport))
     if (isTRUE(spatial)) S4Vectors::metadata(sce)$singlet_spatial_parts <- lapply(sp, function(s) s[c("meta", "images", "scale", "table", "barcodes")])
     S4Vectors::metadata(sce)$manifest <- list(
         schema_version = "2.0", gse_id = study$gse, gsm_ids = names(ok), reference_build = study$reference_build, n_gsms = length(ok),
         created_at = study$doc$created_at, format = "singlet-s1", rev = study$rev)
-    S4Vectors::metadata(sce)$modalities <- mods
+    S4Vectors::metadata(sce)$modalities <- all_mods
     if (!is.null(study_meta)) S4Vectors::metadata(sce)$study_meta <- study_meta
     S4Vectors::metadata(sce)$singlet_bundle_path <- paste0(study$transport$base, "/", if (is.null(study$manifest_key)) sprintf("s1/m/%s.json", study$gse) else study$manifest_key)
     S4Vectors::metadata(sce)$skipped_samples <- data.frame(
@@ -1241,7 +1280,12 @@ singlet_cells <- function(x, where = NULL, samples = NULL, columns = NULL, layer
     if (length(bad) > 0L) stop(sprintf("sample(s) %s not in %s", paste(bad, collapse = ", "), study$gse), call. = FALSE)
     mods <- .s1_normalize_modalities(modalities, layers)
     if (!is.null(modalities)) .s1_check_modalities(study, gsms, mods)
-    axis <- if (any(mods %in% .s1_gene_modalities)) .s1_axis(study) else list(gene_id = character(0), gene_name = character(0))
+    all_mods <- mods
+    comp <- if (is.null(modalities)) character(0) else .s1_split_companions(study, gsms, mods)
+    mods <- setdiff(mods, comp)
+    members <- .s1_members_for(mods)
+    if (is.null(members)) members <- character(0)
+    axis <- if (any(mods %in% .s1_gene_modalities)) .s1_axis(study, gsms) else list(gene_id = character(0), gene_name = character(0))
     n_genes <- length(axis$gene_id)
     keep_fun <- function(cells, gsm) {
         df <- as.data.frame(.s1_label_columns(cells$columns[setdiff(names(cells$columns), "barcode")], cells$n_rows,
@@ -1261,9 +1305,9 @@ singlet_cells <- function(x, where = NULL, samples = NULL, columns = NULL, layer
         if (!is.null(max_cells)) idx <- utils::head(idx, max_cells)
         idx
     }
-    res <- .s1_read_samples(study, gsms, axis, n_genes, keep_fun, .s1_members_for(mods), 0L, whole_max = whole_max,
+    res <- .s1_read_samples(study, gsms, axis, n_genes, keep_fun, members, 0L, whole_max = whole_max,
                             io_threads = .s1_io_threads(io_threads, study$transport))
-    ok <- Filter(function(r) is.null(r$skipped) && !.s1_sample_empty(r), res)
+    ok <- Filter(function(r) is.null(r$skipped) && (length(mods) == 0L || !.s1_sample_empty(r)), res)
     if (length(ok) == 0L) {
         return(SingleCellExperiment::SingleCellExperiment(assays = list(counts = .s1_empty_gene_matrix(n_genes, 0L))))
     }
@@ -1284,8 +1328,9 @@ singlet_cells <- function(x, where = NULL, samples = NULL, columns = NULL, layer
           if (length(facts)) .sample_facts_cols(facts[[r$gsm]], n))
     }))))
     rownames(cd) <- cn
-    sce <- .s1_make_sce(parts, cd)
-    S4Vectors::metadata(sce)$singlet_s1 <- list(gse = study$gse, rev = study$rev, modalities = mods)
+    sce <- .ribo_mark(.s1_make_sce(parts, cd), .s1_ribo_measured(study, ok))
+    sce <- .s1_attach_companions(sce, study, unname(ok), comp, .s1_io_threads(io_threads, study$transport))
+    S4Vectors::metadata(sce)$singlet_s1 <- list(gse = study$gse, rev = study$rev, modalities = all_mods)
     if (as == "seurat") return(.sce_to_seurat(sce))
     sce
 }
@@ -1298,9 +1343,10 @@ singlet_cells <- function(x, where = NULL, samples = NULL, columns = NULL, layer
     study <- singlet_study(gse, cache_dir = cache_dir, force = TRUE)
     io_threads <- .s1_io_threads(io_threads, study$transport)
     root <- study$root
-    for (g in study$gsm_ids) {
-        sm <- study$samples[[g]]
-        dest <- file.path(root, "s", g, basename(sm$key))
+    beside <- unlist(lapply(c(study$gsm_ids, names(study$without_expression)), function(g) .s1_companions(study, g)), recursive = FALSE)
+    for (sm in c(unname(study$samples), beside)) {
+        g <- sm$gsm
+        dest <- .s1_cached_path(root, sm)
         if (file.exists(dest) && file.size(dest) == sm$bytes) next
         dir.create(dirname(dest), recursive = TRUE, showWarnings = FALSE)
         tmp <- paste0(dest, ".", Sys.getpid(), ".part")
@@ -1325,7 +1371,8 @@ singlet_cells <- function(x, where = NULL, samples = NULL, columns = NULL, layer
         }
         file.rename(tmp, dest)
     }
-    for (id in unique(unlist(study$packs))) if (!is.null(id) && nzchar(id)) tryCatch(.s1_pack(study, id), error = function(e) NULL)
+    own <- lapply(study$samples, function(s) lapply(s$members, function(m) if (is.list(m$names$rows)) m$names$rows$pack))
+    for (id in unique(unlist(list(study$packs, own)))) if (!is.null(id) && nzchar(id)) tryCatch(.s1_pack(study, id), error = function(e) NULL)
     # the pack index too, so a load of the local copy can resolve any pack without the network
     ip <- file.path(.s1_pack_dir(study), "index.json")
     if (!file.exists(ip) && identical(study$transport$kind, "http")) {

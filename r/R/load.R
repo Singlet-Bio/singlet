@@ -488,7 +488,12 @@ singlet_download <- download
 #'   default), \code{"splice_junctions"} and \code{"psi"}
 #'   (\code{altExp}s on the junctions; junction matrix only, \code{psi} is
 #'   the true percent spliced in), \code{"mt"} and \code{"vdj"}
-#'   (\code{altExp}s). The cell table is always read. \code{NULL} (default)
+#'   (\code{altExp}s). From the libraries beside gene expression:
+#'   \code{"protein"}, \code{"hashtags"} and \code{"guides"} (\code{altExp}s
+#'   \code{adt}, \code{hto} and \code{crispr}, the tag of each cell in
+#'   \code{colData}) and \code{"receptors"} (chains and clonotype in
+#'   \code{colData}; needs the \pkg{nanoparquet} package). A sample without
+#'   gene expression loads with these alone. The cell table is always read. \code{NULL} (default)
 #'   returns counts, spliced and unspliced. A modality that no requested sample
 #'   carries stops with a message listing what the study has (see
 #'   \code{\link{singlet_study_modalities}}). A legacy bundle is downloaded
@@ -692,6 +697,16 @@ singlet_load <- load
     if (length(common) == 0L) {
         stop("cannot combine bundles: no genes in common across inputs")
     }
+    # ribosomal genes stay when any input has them; .ribo_mark says which cells were measured
+    ribo <- unique(unlist(lapply(gene_sets, function(g) g[.ribo_rows(g)])))
+    if (length(ribo) > 0L) {
+        from <- Filter(function(s) any(ribo %in% rownames(s)), sces)
+        genes <- do.call(rbind, lapply(from, function(s) SummarizedExperiment::rowData(s)[intersect(ribo, rownames(s)), "gene_name", drop = FALSE]))
+        genes <- genes[match(ribo, rownames(genes)), , drop = FALSE]
+        measured <- unlist(lapply(sces, .ribo_flag), use.names = FALSE)
+        sces <- lapply(sces, .ribo_pad, genes)
+        common <- union(common, ribo)
+    }
     aligned <- lapply(sces, function(s) s[common, , drop = FALSE])
     # per-sample studies can differ in their per-cell columns (a study without labels, without donor columns, ...):
     # give every input the union, NA where it has none
@@ -708,6 +723,7 @@ singlet_load <- load
         })
     }
     out <- do.call(SingleCellExperiment::cbind, aligned)
+    if (length(ribo) > 0L) out <- .ribo_mark(out, measured)
 
     # cbind() concatenates metadata lists, which would leave one
     # skipped_samples entry per input. Keep a single combined table.

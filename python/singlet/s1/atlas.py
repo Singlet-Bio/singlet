@@ -3585,6 +3585,7 @@ class _GeneSpace:
         self.keep = None
         self.want = genes
         self._maps: Dict[str, np.ndarray] = {}
+        self.ribosomal: Dict[str, bool] = {}  # gene list -> whether it has the ribosomal genes
 
     def init(self, pack_hex: str):
         if self.ids is not None:
@@ -3610,6 +3611,16 @@ class _GeneSpace:
         if hit is not None:
             return hit
         self.init(pack_hex)
+        rid, rname = self.r.ribosomal(pack_hex)
+        self.ribosomal[pack_hex] = bool(len(rid))
+        new = ~np.isin(rid.astype(str), self.ids.astype(str))
+        if new.any() and self.want is not None:
+            from singlet._loader import _gene_keep_mask
+
+            new &= _gene_keep_mask([str(x) for x in rid], [str(x) for x in rname], self.want)
+        if new.any():  # samples of a reference with ribosomal genes after samples without: the axis grows at its end
+            self.ids = np.concatenate([self.ids, rid[new]])
+            self.names = np.concatenate([self.names, rname[new]])
         rg = np.asarray(self.r.row_gene(pack_hex), dtype=np.int64)
         pids, _ = self.r.gene_table(pack_hex)
         lut = {g: i for i, g in enumerate(self.ids.tolist())}
@@ -3686,6 +3697,7 @@ def _gather_whole_samples(
     import pandas as pd
 
     from . import client as C
+    from . import ribosomal
 
     entries = {s: idx.sample(s) for s in want}
     builds = {e["organism"] for e in entries.values()}
@@ -3743,6 +3755,8 @@ def _gather_whole_samples(
         if len(parts) == 1
         else ad.concat(parts, join="outer", fill_value=0, merge="first", uns_merge=None)
     )
+    if len(parts) > 1:
+        ribosomal.mark_concat(adata, parts)
     adata.uns["singlet_gather"] = {
         "index_version": idx.version,
         "modalities": list(mods),
@@ -3797,6 +3811,7 @@ def gather(
     import pandas as pd
     import scipy.sparse as sp
 
+    from . import ribosomal as RB
     from .client import _resolver_for
 
     if via == "worker":
@@ -3868,6 +3883,7 @@ def gather(
     raw_names: Dict[str, Any] = {}
     obs = []
     order: List[int] = []  # rows of each piece, for empty placeholders
+    ribo: List[bool] = []  # per piece: counted against a reference with ribosomal genes
     jobs: List[tuple] = []
     totals: Dict[str, Any] = {
         "planned_bytes": 0,
@@ -3905,6 +3921,7 @@ def gather(
             cols = bw[so]
             e = b_entries[i]
             order.append(len(cols))
+            ribo.append(False)
             for nm in members:
                 mo = ps["members"].get(nm)
                 if mo is None:
@@ -3937,6 +3954,7 @@ def gather(
                     gm = space.row_map(
                         hdr["row_names_id"]
                     )  # built here: the map cache is not thread safe
+                    ribo[-1] |= space.ribosomal[hdr["row_names_id"]]
                     jobs.append(
                         (
                             slots,
@@ -4003,6 +4021,9 @@ def gather(
     nG = space.n if space.ids is not None else 0
 
     def stack(lst, width):
+        for m in lst:
+            if m is not None and m.shape[1] < width:  # read before the axis grew
+                m.resize((m.shape[0], width))
         mats = [
             m if m is not None else sp.csr_matrix((nrow, width), dtype=np.int32)
             for m, nrow in zip(lst, order)
@@ -4033,6 +4054,8 @@ def gather(
         adata.layers["spliced"] = sp_mat
     if "unspliced" in mods and un_mat is not None:
         adata.layers["unspliced"] = un_mat
+    if nG:
+        RB.mark(adata, np.repeat(np.array(ribo, dtype=bool), order))
     feats = {}
     for k in mods:
         if k in GENE_LEVEL:

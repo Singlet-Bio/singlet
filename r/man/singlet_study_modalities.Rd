@@ -13,9 +13,13 @@ singlet_study_modalities(x, gsm = NULL)
 }
 \value{
 A character vector: a subset of \code{counts}, \code{spliced}, \code{unspliced}, \code{ambient_corrected}, \code{splice_junctions},
-  \code{psi}, \code{mt}, \code{vdj}, \code{atac}, \code{gene_activity}.
+  \code{psi}, \code{mt}, \code{vdj}, \code{atac}, \code{gene_activity},
+  \code{adt} (surface proteins), \code{hto} (sample tags), \code{crispr} (guides), \code{receptors}.
 }
 \description{
 The names \code{load(modalities = )} and \code{singlet_cells(modalities = )} accept that a study's samples carry,
-read from the manifest (no sample bytes are fetched).
+read from the manifest (and the tag list of an antibody library, which can hold sample tags too).
+}
+\seealso{
+\code{\link{singlet_companion_files}}
 }
